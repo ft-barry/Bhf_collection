@@ -3,7 +3,13 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { ArrowRight, Mail, MessageCircle, Search, ShoppingBag } from "lucide-react";
+import {
+  ArrowRight,
+  Mail,
+  MessageCircle,
+  Search,
+  ShoppingBag,
+} from "lucide-react";
 import Header from "../components/layout/Header";
 import Footer from "../components/layout/Footer";
 
@@ -76,7 +82,9 @@ const contactChannels = [
 ];
 
 export default function ShopPage() {
-  const [purchaseType, setPurchaseType] = useState<"retail" | "wholesale">("retail");
+  const [purchaseType, setPurchaseType] = useState<"retail" | "wholesale">(
+    "retail",
+  );
   const [category, setCategory] = useState<Category>("All");
   const [search, setSearch] = useState("");
 
@@ -102,12 +110,14 @@ export default function ShopPage() {
 
               <h1 className="mt-4 font-serif text-[clamp(2.5rem,5.5vw,4.5rem)] font-medium leading-[1.04] text-[#1d1d1f]">
                 Beauty worth
-                <span className="block italic text-[#ec087a]">discovering.</span>
+                <span className="block italic text-[#ec087a]">
+                  discovering.
+                </span>
               </h1>
 
               <p className="mt-5 max-w-[460px] text-[15px] leading-relaxed text-[#6e6e73]">
-                Discover luxury makeup and lace wigs
-                selected for quality, poise and individual style.
+                Discover luxury makeup and lace wigs selected for quality, poise
+                and individual style.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
@@ -281,8 +291,7 @@ export default function ShopPage() {
               </div>
 
               <p className="max-w-sm text-[14px] leading-relaxed text-[#6e6e73]">
-                Makeup and lace wigs. Two signatures, one
-                royal BHF experience.
+                Makeup and lace wigs. Two signatures, one royal BHF experience.
               </p>
             </div>
 
@@ -395,8 +404,8 @@ export default function ShopPage() {
               </h2>
 
               <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-[#6e6e73]">
-                Explore BHF lace wigs—selected for
-                natural hairlines, sculpted volume and effortless versatility.
+                Explore BHF lace wigs—selected for natural hairlines, sculpted
+                volume and effortless versatility.
               </p>
 
               <Link
@@ -473,9 +482,12 @@ export default function ShopPage() {
                 {filteredProducts.map((product) => (
                   <article key={product.id} className="group">
                     <div className="overflow-hidden rounded-2xl bg-white">
-                      <img
+                      <Image
                         src={product.image}
                         alt={product.name}
+                        width={900}
+                        height={1000}
+                        sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
                         className="aspect-[0.9] w-full object-cover transition duration-500 group-hover:scale-[1.03]"
                       />
                     </div>
