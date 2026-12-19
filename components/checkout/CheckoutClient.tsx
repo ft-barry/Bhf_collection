@@ -11,6 +11,7 @@ import {
   ChevronDown,
   CreditCard,
   Lock,
+  MapPin,
   Minus,
   Plus,
   ShoppingBag,
@@ -21,6 +22,7 @@ import { useCart } from "@/components/cart/CartProvider";
 import { EASE_OUT } from "@/components/ui/MotionPrimitives";
 import { calculateCartPricing } from "@/lib/pricing";
 import { formatKes } from "@/lib/product-image";
+import type { SavedAddress } from "@/lib/addresses";
 
 export type CheckoutUserPrefill = {
   email: string;
@@ -30,6 +32,8 @@ export type CheckoutUserPrefill = {
   addressLine2: string;
   city: string;
   region: string;
+  notes?: string;
+  savedAddresses?: SavedAddress[];
   isApprovedWholesale?: boolean;
 };
 
@@ -81,16 +85,35 @@ export default function CheckoutClient({
 
   const [mobileSummaryOpen, setMobileSummaryOpen] = useState(false);
 
+  const savedAddresses = user?.savedAddresses ?? [];
+  const [selectedAddressId, setSelectedAddressId] = useState<string | null>(
+    savedAddresses[0]?.id ?? null
+  );
+
   const [recipientName, setRecipientName] = useState(user?.fullName ?? "");
   const [phone, setPhone] = useState(user?.phone ?? "");
   const [addressLine1, setAddressLine1] = useState(user?.addressLine1 ?? "");
   const [addressLine2, setAddressLine2] = useState(user?.addressLine2 ?? "");
   const [city, setCity] = useState(user?.city || "Nairobi");
   const [region, setRegion] = useState(user?.region || "Nairobi County");
-  const [notes, setNotes] = useState("");
+  const [notes, setNotes] = useState(user?.notes ?? "");
+  const [agreedToPolicies, setAgreedToPolicies] = useState(false);
+
+  const applySavedAddress = (addr: SavedAddress) => {
+    setSelectedAddressId(addr.id);
+    setRecipientName(addr.recipient_name);
+    setPhone(addr.phone);
+    setAddressLine1(addr.address_line_1);
+    setAddressLine2(addr.address_line_2 ?? "");
+    setCity(addr.city);
+    setRegion(addr.region ?? "");
+    setNotes(addr.delivery_instructions ?? "");
+    setErrorMessage(null);
+  };
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrder | null>(
     null
   );
@@ -123,9 +146,16 @@ export default function CheckoutClient({
       setErrorMessage("Please enter your delivery street/estate and town.");
       return;
     }
+    if (!agreedToPolicies) {
+      setPolicyError(
+        "Please agree to the Terms of Service and 7-Day Returns Policy before placing your order."
+      );
+      return;
+    }
 
     setSubmitting(true);
     setErrorMessage(null);
+    setPolicyError(null);
 
     const payloadItems = items.map((item) => ({
       product_id: item.productId,
@@ -525,6 +555,64 @@ export default function CheckoutClient({
                 </div>
 
                 <div className="mt-6 space-y-5">
+                  {savedAddresses.length > 0 && (
+                    <div className="rounded-xl border border-[#382418]/14 bg-[#f2ebda]/65 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#382418]">
+                          <MapPin size={13} />
+                          Saved Delivery Addresses
+                        </p>
+                        <Link
+                          href="/account"
+                          className="text-[12px] font-medium text-[#6f584a] underline underline-offset-4 hover:text-[#382418]"
+                        >
+                          Manage in Account
+                        </Link>
+                      </div>
+
+                      <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                        {savedAddresses.map((addr) => {
+                          const isSelected = selectedAddressId === addr.id;
+                          return (
+                            <button
+                              key={addr.id}
+                              type="button"
+                              onClick={() => applySavedAddress(addr)}
+                              aria-pressed={isSelected}
+                              className={`pressable rounded-xl p-3.5 text-left transition-colors ${
+                                isSelected
+                                  ? "border-2 border-[#382418] bg-white"
+                                  : "border border-[#382418]/18 bg-[#faf6ee] hover:bg-[#e8dfcc]/70"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="truncate text-[13px] font-semibold text-[#382418]">
+                                  {addr.recipient_name}
+                                </p>
+                                {addr.is_default && (
+                                  <span className="shrink-0 rounded-full bg-[#e8dfcc] px-2 py-0.5 text-[10px] font-semibold text-[#382418]">
+                                    Default
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 truncate text-[12px] text-[#6f584a]">
+                                {addr.address_line_1}
+                                {addr.address_line_2
+                                  ? `, ${addr.address_line_2}`
+                                  : ""}
+                              </p>
+                              <p className="mt-0.5 truncate text-[11px] text-[#6f584a]">
+                                {addr.city}
+                                {addr.region ? `, ${addr.region}` : ""} ·{" "}
+                                {addr.phone}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid gap-5 sm:grid-cols-2">
                     <div>
                       <label
@@ -708,6 +796,61 @@ export default function CheckoutClient({
                       {errorMessage}
                     </div>
                   )}
+
+                  {/* Policy Agreement Checkbox */}
+                  <div className="rounded-xl border border-[#382418]/14 bg-[#f2ebda]/70 p-4">
+                    <label
+                      htmlFor="checkout-policy-agreement"
+                      className="flex cursor-pointer items-start gap-3 text-[13px] leading-relaxed text-[#382418]"
+                    >
+                      <input
+                        id="checkout-policy-agreement"
+                        type="checkbox"
+                        checked={agreedToPolicies}
+                        onChange={(e) => {
+                          setAgreedToPolicies(e.target.checked);
+                          if (e.target.checked) setPolicyError(null);
+                        }}
+                        aria-invalid={policyError ? true : undefined}
+                        aria-describedby={
+                          policyError ? "checkout-policy-error" : undefined
+                        }
+                        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-[#382418]/40 accent-[#382418]"
+                      />
+                      <span>
+                        I agree to the{" "}
+                        <Link
+                          href="/policies/terms"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold underline underline-offset-4 hover:opacity-75"
+                        >
+                          Terms of Service
+                        </Link>{" "}
+                        and{" "}
+                        <Link
+                          href="/policies/returns"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold underline underline-offset-4 hover:opacity-75"
+                        >
+                          7-Day Returns Policy
+                        </Link>{" "}
+                        (unopened items only).
+                      </span>
+                    </label>
+
+                    {policyError && (
+                      <p
+                        id="checkout-policy-error"
+                        role="alert"
+                        aria-live="polite"
+                        className="mt-2.5 pl-8 text-[12px] font-medium text-[#8e2a2a]"
+                      >
+                        {policyError}
+                      </p>
+                    )}
+                  </div>
 
                   <button
                     type="submit"

@@ -1,14 +1,23 @@
 import Image from "next/image";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ArrowRight, LogOut, Package, ShieldCheck } from "lucide-react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  KeyRound,
+  LogOut,
+  Package,
+  ShieldCheck,
+} from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import { createClient } from "@/lib/supabase/server";
 import { getAdminStaffContext } from "@/lib/admin/auth";
 import { signOutAction } from "@/app/auth/actions";
 import { formatKes } from "@/lib/product-image";
+import type { SavedAddress } from "@/lib/addresses";
 import ProfileForm from "./ProfileForm";
+import AddressBookClient from "./AddressBookClient";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +57,14 @@ function formatStatusLabel(status: string): string {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
-export default async function AccountPage() {
+type AccountPageProps = {
+  searchParams: Promise<{ passwordUpdated?: string }>;
+};
+
+export default async function AccountPage({ searchParams }: AccountPageProps) {
+  const params = await searchParams;
+  const passwordUpdated = params.passwordUpdated === "1";
+
   const supabase = await createClient();
   const {
     data: { user },
@@ -59,25 +75,38 @@ export default async function AccountPage() {
     redirect("/login?next=/account");
   }
 
-  const [{ data: profile }, { data: ordersData }, staffContext] =
-    await Promise.all([
-      supabase
-        .from("profiles")
-        .select("full_name, phone")
-        .eq("id", user.id)
-        .maybeSingle(),
-      supabase
-        .from("orders")
-        .select(
-          "id, order_number, currency_code, status, total_amount, sales_channel, shipping_address, created_at"
-        )
-        .eq("customer_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(20),
-      getAdminStaffContext(),
-    ]);
+  const [
+    { data: profile },
+    { data: ordersData },
+    { data: addressesData },
+    staffContext,
+  ] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("full_name, phone")
+      .eq("id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("orders")
+      .select(
+        "id, order_number, currency_code, status, total_amount, sales_channel, shipping_address, created_at"
+      )
+      .eq("customer_id", user.id)
+      .order("created_at", { ascending: false })
+      .limit(20),
+    supabase
+      .from("addresses")
+      .select(
+        "id, recipient_name, phone, address_line_1, address_line_2, city, region, country_code, delivery_instructions, is_default"
+      )
+      .eq("user_id", user.id)
+      .order("is_default", { ascending: false })
+      .order("created_at", { ascending: false }),
+    getAdminStaffContext(),
+  ]);
 
   const orders = (ordersData ?? []) as OrderRow[];
+  const savedAddresses = (addressesData ?? []) as SavedAddress[];
   const orderIds = orders.map((order) => order.id);
 
   let itemsByOrder = new Map<string, OrderItemRow[]>();
@@ -147,9 +176,21 @@ export default async function AccountPage() {
         </section>
 
         <section className="bg-ground py-12 sm:py-16">
-          <div className="container-bhf grid items-start gap-10 lg:grid-cols-12 lg:gap-12">
-            {/* Order history */}
-            <div className="lg:col-span-7">
+          <div className="container-bhf">
+            {passwordUpdated && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-8 flex items-center gap-3 rounded-2xl border border-[#24563e]/25 bg-[#24563e]/8 px-5 py-4 text-[14px] font-medium text-[#24563e]"
+              >
+                <CheckCircle2 size={18} className="shrink-0" />
+                <span>Your password has been updated successfully.</span>
+              </div>
+            )}
+
+            <div className="grid items-start gap-10 lg:grid-cols-12 lg:gap-12">
+              {/* Order history + Saved Addresses */}
+              <div className="min-w-0 lg:col-span-7">
               <div className="flex items-center justify-between gap-4 border-b border-[#382418]/14 pb-4">
                 <h2 className="font-serif text-[28px] font-medium text-[#382418]">
                   Order History
@@ -271,6 +312,13 @@ export default async function AccountPage() {
                   </div>
                 </div>
               )}
+
+              {/* Saved Kenya Delivery Addresses */}
+              <AddressBookClient
+                initialAddresses={savedAddresses}
+                defaultName={profile?.full_name ?? ""}
+                defaultPhone={profile?.phone ?? ""}
+              />
             </div>
 
             {/* Profile details */}
@@ -287,7 +335,21 @@ export default async function AccountPage() {
                 initialFullName={profile?.full_name ?? ""}
                 initialPhone={profile?.phone ?? ""}
               />
+
+              <div className="mt-6 border-t border-[#382418]/12 pt-5">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#6f584a]">
+                  Security
+                </p>
+                <Link
+                  href="/update-password"
+                  className="mt-2.5 inline-flex items-center gap-2 text-[13px] font-medium text-[#382418] underline underline-offset-4 hover:opacity-75"
+                >
+                  <KeyRound size={14} />
+                  Change password
+                </Link>
+              </div>
             </aside>
+            </div>
           </div>
         </section>
       </main>

@@ -1,5 +1,6 @@
 "use server";
 
+import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
@@ -8,6 +9,49 @@ import {
   getRequestClientIp,
 } from "@/lib/security/rate-limit";
 import { sanitizeInternalRedirect } from "@/lib/security/validation";
+
+async function resolveAppUrl(): Promise<string> {
+  const configured =
+    process.env.NEXT_PUBLIC_SITE_URL ?? process.env.NEXT_PUBLIC_APP_URL;
+
+  if (configured) {
+    try {
+      return new URL(configured).origin;
+    } catch {
+      // Fall back to request headers below
+    }
+  }
+
+  const headerStore = await headers();
+  const host = (
+    headerStore.get("x-forwarded-host") ??
+    headerStore.get("host") ??
+    ""
+  )
+    .split(",")[0]
+    ?.trim();
+
+  if (host) {
+    const protoHeader = headerStore
+      .get("x-forwarded-proto")
+      ?.split(",")[0]
+      ?.trim();
+    const isLocal =
+      host.startsWith("localhost") ||
+      host.startsWith("127.0.0.1") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("10.");
+    const proto =
+      protoHeader === "https" || protoHeader === "http"
+        ? protoHeader
+        : isLocal
+          ? "http"
+          : "https";
+    return `${proto}://${host}`;
+  }
+
+  return "http://localhost:3000";
+}
 
 export type AuthActionState = {
   status: "idle" | "success" | "error";
@@ -241,4 +285,135 @@ export async function updateProfileAction(
     status: "success",
     message: "Your profile details have been saved.",
   };
+}
+
+export async function requestPasswordResetAction(
+  _prevState: AuthActionState,
+  formData: FormData
+): Promise<AuthActionState> {
+  const rawEmail = formData.get("email");
+  const email =
+    typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    return {
+      status: "error",
+      message: "Please enter a valid email address.",
+      values: { email },
+    };
+  }
+
+  const clientIp = await getRequestClientIp();
+  const [ipLimit, emailLimit] = await Promise.all([
+    enforceRateLimit({
+      bucket: "auth:reset:ip",
+      identifier: clientIp,
+      limit: 5,
+      windowMs: 15 * 60 * 1000,
+    }),
+    enforceRateLimit({
+      bucket: "auth:reset:email",
+      identifier: email,
+      limit: 3,
+      windowMs: 15 * 60 * 1000,
+    }),
+  ]);
+
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    return {
+      status: "error",
+      message:
+        "Too many password reset requests. Please wait a few minutes and try again.",
+      values: { email },
+    };
+  }
+
+  try {
+    const appUrl = await resolveAppUrl();
+    const supabase = await createClient();
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${appUrl}/auth/callback?next=/update-password`,
+    });
+
+    if (error) {
+      console.error("Password reset email error:", error.message);
+    }
+  } catch (err) {
+    console.error("Password reset unexpected error:", err);
+  }
+
+  // Always return a generic non-enumerating confirmation message
+  return {
+    status: "success",
+    message:
+      "If an account exists for that email, we've sent a password reset link.",
+  };
+}
+
+export async function updatePasswordAction(
+  _prevState: ProfileActionState,
+  formData: FormData
+): Promise<ProfileActionState> {
+  const rawPassword = formData.get("password");
+  const rawConfirm = formData.get("confirm_password");
+
+  const password = typeof rawPassword === "string" ? rawPassword : "";
+  const confirmPassword = typeof rawConfirm === "string" ? rawConfirm : "";
+
+  if (password.length < 8 || password.length > 128) {
+    return {
+      status: "error",
+      message: "Choose a password with 8 to 128 characters.",
+    };
+  }
+
+  if (password !== confirmPassword) {
+    return {
+      status: "error",
+      message: "Passwords do not match. Please re-enter both fields.",
+    };
+  }
+
+  const clientIp = await getRequestClientIp();
+  const ipLimit = await enforceRateLimit({
+    bucket: "auth:update-password:ip",
+    identifier: clientIp,
+    limit: 10,
+    windowMs: 15 * 60 * 1000,
+  });
+
+  if (!ipLimit.allowed) {
+    return {
+      status: "error",
+      message: "Too many attempts. Please wait a few minutes and try again.",
+    };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      status: "error",
+      message:
+        "Your reset session has expired. Please request a fresh password reset link.",
+    };
+  }
+
+  const { error } = await supabase.auth.updateUser({ password });
+
+  if (error) {
+    console.error("Password update failed:", error.message);
+    return {
+      status: "error",
+      message:
+        "We couldn't update your password. Choose a different password or request a fresh reset link.",
+    };
+  }
+
+  revalidatePath("/", "layout");
+  redirect("/account?passwordUpdated=1");
 }

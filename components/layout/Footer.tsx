@@ -16,6 +16,13 @@ const tradeLinks = [
   { name: "Contact Us", href: "/contact" },
 ];
 
+const policyLinks = [
+  { name: "FAQ", href: "/faq" },
+  { name: "7-Day Returns", href: "/policies/returns" },
+  { name: "Terms of Service", href: "/policies/terms" },
+  { name: "Privacy & Cookies", href: "/policies/privacy" },
+];
+
 const accountLinks = [
   { name: "My Account", href: "/account" },
   { name: "Checkout", href: "/checkout" },
@@ -26,9 +33,9 @@ export default function Footer() {
   return (
     <footer className="border-t border-[#382418]/15 bg-[#f2ebda] text-[#382418]">
       <div className="container-bhf py-14 sm:py-16">
-        <div className="grid gap-10 md:grid-cols-12 md:gap-8">
+        <div className="grid gap-10 sm:grid-cols-2 md:grid-cols-12 md:gap-8">
           {/* Brand Column */}
-          <div className="md:col-span-5">
+          <div className="sm:col-span-2 md:col-span-4">
             <Link
               href="/"
               className="inline-flex items-center gap-2.5 text-[#382418]"
@@ -57,7 +64,7 @@ export default function Footer() {
             </div>
           </div>
 
-          {/* 3 Tidy Link Columns */}
+          {/* 4 Tidy Link Columns */}
           <div className="md:col-span-2">
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#6f584a]">
               Shop
@@ -76,12 +83,30 @@ export default function Footer() {
             </ul>
           </div>
 
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#6f584a]">
               Wholesale &amp; House
             </p>
             <ul className="mt-4 space-y-2.5 text-[14px]">
               {tradeLinks.map((item) => (
+                <li key={item.name}>
+                  <Link
+                    href={item.href}
+                    className="text-[#382418]/85 transition-opacity hover:opacity-65"
+                  >
+                    {item.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div className="md:col-span-2">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#6f584a]">
+              Policies &amp; Help
+            </p>
+            <ul className="mt-4 space-y-2.5 text-[14px]">
+              {policyLinks.map((item) => (
                 <li key={item.name}>
                   <Link
                     href={item.href}

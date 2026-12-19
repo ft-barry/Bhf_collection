@@ -48,12 +48,20 @@ export default function LoginForm({ nextPath }: { nextPath: string }) {
         </div>
 
         <div>
-          <label
-            htmlFor="login-password"
-            className="mb-2 block text-[11px] font-medium uppercase tracking-[0.12em] text-[#382418]"
-          >
-            Password
-          </label>
+          <div className="mb-2 flex items-center justify-between gap-3">
+            <label
+              htmlFor="login-password"
+              className="block text-[11px] font-medium uppercase tracking-[0.12em] text-[#382418]"
+            >
+              Password
+            </label>
+            <Link
+              href="/forgot-password"
+              className="text-[12px] font-medium text-[#6f584a] underline underline-offset-4 transition-colors hover:text-[#382418]"
+            >
+              Forgot password?
+            </Link>
+          </div>
           <input
             id="login-password"
             name="password"

@@ -4,6 +4,7 @@ import CheckoutClient, {
   type CheckoutUserPrefill,
 } from "@/components/checkout/CheckoutClient";
 import { createClient } from "@/lib/supabase/server";
+import type { SavedAddress } from "@/lib/addresses";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ async function getCheckoutPrefill(): Promise<CheckoutUserPrefill | null> {
 
     if (authError || !user) return null;
 
-    const [{ data: profile }, { data: defaultAddress }, { data: isWholesale }] =
+    const [{ data: profile }, { data: addressesData }, { data: isWholesale }] =
       await Promise.all([
         supabase
           .from("profiles")
@@ -27,15 +28,16 @@ async function getCheckoutPrefill(): Promise<CheckoutUserPrefill | null> {
         supabase
           .from("addresses")
           .select(
-            "recipient_name, phone, address_line_1, address_line_2, city, region"
+            "id, recipient_name, phone, address_line_1, address_line_2, city, region, country_code, delivery_instructions, is_default"
           )
           .eq("user_id", user.id)
           .order("is_default", { ascending: false })
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
+          .order("created_at", { ascending: false }),
         supabase.rpc("is_approved_wholesale_customer"),
       ]);
+
+    const savedAddresses = (addressesData ?? []) as SavedAddress[];
+    const defaultAddress = savedAddresses[0] ?? null;
 
     const metaName =
       typeof user.user_metadata?.full_name === "string"
@@ -51,6 +53,8 @@ async function getCheckoutPrefill(): Promise<CheckoutUserPrefill | null> {
       addressLine2: defaultAddress?.address_line_2 ?? "",
       city: defaultAddress?.city ?? "Nairobi",
       region: defaultAddress?.region ?? "Nairobi County",
+      notes: defaultAddress?.delivery_instructions ?? "",
+      savedAddresses,
       isApprovedWholesale: isWholesale === true,
     };
   } catch {
