@@ -9,189 +9,442 @@
 :root {
   color-scheme: light;
 
-  --background: #ffffff;
-  --foreground: #1d1d1f;
+  /* Seren Apothecary Palette (90% Cream · 8% Espresso · 2% Baby Blue) */
+  --bg-ground: #f2ebda;
+  --bg-surface: #faf6ee;
+  --bg-subtle: #e8dfcc;
+  --ink-primary: #382418;
+  --ink-secondary: #6f584a;
+  --hairline: rgba(56, 36, 24, 0.14);
+  --hairline-strong: rgba(56, 36, 24, 0.28);
+  --cta-blue: #8cc9ff;
+  --cta-blue-hover: #74bdff;
+  --success: #24563e;
+  --danger: #8e2a2a;
 
-  --magenta: #ec087a;
-  --magenta-strong: #c40665;
-  --magenta-soft: rgba(236, 8, 122, 0.08);
-  --gold: #b8965c;
-  --gold-soft: rgba(184, 150, 92, 0.14);
-  --muted: #6e6e73;
-  --soft-grey: #f5f5f7;
-  --border: #e8e8ed;
-  --border-strong: #d2d2d7;
+  /* Motion Tokens */
+  --ease-silk: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
-* {
-  box-sizing: border-box;
-}
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
 
-html {
-  background: #ffffff;
-  color-scheme: light;
-  scroll-behavior: smooth;
-  min-width: 320px;
-}
+  html {
+    background: var(--bg-ground);
+    color-scheme: light;
+    scroll-behavior: smooth;
+    min-width: 320px;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    overscroll-behavior-x: none;
+    scrollbar-color: rgba(56, 36, 24, 0.25) transparent;
+  }
 
-body {
-  margin: 0;
-  min-height: 100vh;
-  background: #ffffff;
-  color: var(--foreground);
-  font-family: var(--font-body), -apple-system, BlinkMacSystemFont, "Segoe UI",
-    sans-serif;
-  font-size: 15px;
-  font-weight: 400;
-  line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-}
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    overflow-x: clip;
+    background: var(--bg-ground);
+    color: var(--ink-primary);
+    font-family: var(--font-body), -apple-system, BlinkMacSystemFont, "Segoe UI",
+      sans-serif;
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
 
-h1,
-h2,
-h3,
-h4,
-.font-serif {
-  font-family: var(--font-display), Georgia, serif;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-}
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display), Georgia, serif;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
-}
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
 
-button {
-  cursor: pointer;
-}
+  /* Prevent iOS Safari auto-zoom on focus without disabling pinch-zoom */
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
 
-a {
-  color: inherit;
-  text-decoration: none;
-}
+  button,
+  a,
+  [role="button"] {
+    touch-action: manipulation;
+  }
 
-img {
-  display: block;
-  max-width: 100%;
-}
+  button,
+  [role="button"] {
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
 
-.container-premium {
-  width: 100%;
-  max-width: 1320px;
-  margin-inline: auto;
-  padding-inline: clamp(20px, 5vw, 64px);
-}
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 
-.eyebrow {
-  color: var(--magenta-strong);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-}
-
-.btn-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 12px 26px;
-  border-radius: 9999px;
-  background: var(--foreground);
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  transition: background-color 200ms ease, transform 180ms ease,
-    box-shadow 200ms ease;
-}
-
-.btn-primary:hover {
-  background: var(--magenta);
-  box-shadow: 0 10px 26px rgba(236, 8, 122, 0.22);
-}
-
-.btn-primary:active {
-  transform: scale(0.985);
-}
-
-.btn-secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 46px;
-  padding: 12px 24px;
-  border-radius: 9999px;
-  border: 1px solid var(--border-strong);
-  background: rgba(255, 255, 255, 0.88);
-  color: var(--foreground);
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  transition: border-color 200ms ease, color 200ms ease,
-    background-color 200ms ease;
-}
-
-.btn-secondary:hover {
-  border-color: var(--magenta);
-  color: var(--magenta-strong);
-  background: #ffffff;
-}
-
-.floating-glass {
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(29, 29, 31, 0.08);
-  box-shadow:
-    0 12px 36px rgba(18, 14, 18, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-@supports (backdrop-filter: blur(22px)) {
-  .floating-glass {
-    background: rgba(255, 255, 255, 0.78);
-    backdrop-filter: saturate(180%) blur(22px);
-    -webkit-backdrop-filter: saturate(180%) blur(22px);
+  img {
+    display: block;
+    max-width: 100%;
   }
 }
 
-.glass-pill {
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.75);
-  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.14);
+@layer components {
+  .container-bhf {
+    width: 100%;
+    max-width: 1280px;
+    margin-inline: auto;
+    padding-inline: 16px;
+  }
+
+  @media (min-width: 640px) {
+    .container-bhf {
+      padding-inline: 24px;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .container-bhf {
+      padding-inline: 32px;
+    }
+  }
+
+  .bg-ground {
+    background-color: var(--bg-ground);
+  }
+
+  .bg-surface {
+    background-color: var(--bg-surface);
+  }
+
+  .bg-subtle {
+    background-color: var(--bg-subtle);
+  }
+
+  .bg-espresso {
+    background-color: var(--ink-primary);
+  }
+
+  /* ─── Primary Conversion CTA (Baby Blue — Strict Squint-Test) ─── */
+  .btn-cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 12px 28px;
+    border-radius: 9999px;
+    border: 1px solid var(--cta-blue);
+    background-color: var(--cta-blue);
+    color: var(--ink-primary);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    transition: background-color 180ms ease, border-color 180ms ease,
+      transform 140ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-cta:hover:not(:disabled) {
+      background-color: var(--cta-blue-hover);
+      border-color: var(--cta-blue-hover);
+    }
+  }
+
+  .btn-cta:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* ─── Product Card Outlined Pill → Baby Blue on Fine-Pointer Hover ─── */
+  .btn-card-add {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 44px;
+    width: 100%;
+    padding: 0 14px;
+    border-radius: 9999px;
+    border: 1px solid rgba(56, 36, 24, 0.28);
+    background-color: transparent;
+    color: var(--ink-primary);
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    transition: background-color 180ms ease, border-color 180ms ease,
+      color 180ms ease, transform 140ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-card-add:hover:not(:disabled) {
+      background-color: var(--cta-blue);
+      border-color: var(--cta-blue);
+      color: var(--ink-primary);
+    }
+  }
+
+  .btn-card-add:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* ─── Quiet Outlined Secondary Button (Espresso Hairline) ─── */
+  .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 11px 22px;
+    border-radius: 9999px;
+    border: 1px solid var(--hairline-strong);
+    background-color: var(--bg-surface);
+    color: var(--ink-primary);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    transition: border-color 180ms ease, background-color 180ms ease,
+      color 180ms ease, transform 140ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-secondary:hover:not(:disabled) {
+      border-color: var(--ink-primary);
+      background-color: var(--bg-subtle);
+    }
+  }
+
+  .btn-secondary:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  /* ─── Espresso Solid Utility Button (Non-Primary Controls / Admin) ─── */
+  .btn-espresso {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 46px;
+    padding: 11px 24px;
+    border-radius: 9999px;
+    border: 1px solid var(--ink-primary);
+    background-color: var(--ink-primary);
+    color: var(--bg-ground);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    transition: opacity 180ms ease, transform 140ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .btn-espresso:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+  }
+
+  .btn-espresso:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .link-underline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    text-decoration: underline;
+    text-decoration-color: rgba(56, 36, 24, 0.35);
+    text-underline-offset: 5px;
+    text-decoration-thickness: 1px;
+    transition: opacity 180ms ease, text-decoration-color 180ms ease,
+      transform 140ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .link-underline:hover {
+      text-decoration-color: var(--ink-primary);
+      opacity: 0.8;
+    }
+  }
+
+  .link-underline:active {
+    transform: scale(0.98);
+  }
+
+  /* ─── Form Inputs ─── */
+  .field-bhf {
+    width: 100%;
+    min-height: 46px;
+    border-radius: 12px;
+    border: 1px solid var(--hairline-strong);
+    background-color: var(--bg-surface);
+    padding: 11px 14px;
+    font-size: 14px;
+    color: var(--ink-primary);
+    outline: none;
+    transition: border-color 180ms ease, background-color 180ms ease;
+  }
+
+  .field-bhf::placeholder {
+    color: var(--ink-secondary);
+    opacity: 0.72;
+  }
+
+  .field-bhf:focus {
+    border-color: var(--ink-primary);
+    background-color: #ffffff;
+  }
+
+  .field-bhf:disabled {
+    background-color: var(--bg-subtle);
+    border-color: var(--hairline);
+    color: var(--ink-secondary);
+    cursor: not-allowed;
+  }
+
+  /* ─── Tactile Press & Fine-Pointer Hover Utilities ─── */
+  .pressable {
+    transition: transform 140ms var(--ease-out), color 180ms ease,
+      border-color 180ms ease, background-color 180ms ease, opacity 180ms ease;
+  }
+
+  .pressable:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .media-zoom {
+    transition: transform 520ms var(--ease-silk);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .group:hover .media-zoom {
+      transform: scale(1.035);
+    }
+  }
+
+  .arrow-nudge {
+    transition: transform 200ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .group:hover .arrow-nudge {
+      transform: translateX(3px);
+    }
+  }
+
+  /* Horizontal snap rail (hidden scrollbars, smooth touch momentum) */
+  .snap-rail {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+  }
+
+  .snap-rail::-webkit-scrollbar {
+    display: none;
+  }
+
+  .snap-rail > * {
+    scroll-snap-align: start;
+  }
+
+  /* Above-the-fold one-shot hero text reveal */
+  .hero-enter {
+    animation: bhf-hero-rise 480ms var(--ease-silk) both;
+    animation-delay: var(--reveal-delay, 0ms);
+  }
+
+  .hero-enter-sm {
+    animation: bhf-hero-rise-sm 420ms var(--ease-silk) both;
+    animation-delay: var(--reveal-delay, 0ms);
+  }
 }
 
-@supports (backdrop-filter: blur(16px)) {
-  .glass-pill {
-    background: rgba(255, 255, 255, 0.8);
-    backdrop-filter: saturate(180%) blur(16px);
-    -webkit-backdrop-filter: saturate(180%) blur(16px);
+@keyframes bhf-hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bhf-hero-rise-sm {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes bhf-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
 ::selection {
-  background-color: var(--magenta-soft);
-  color: var(--foreground);
-  text-shadow: 0 0 12px rgba(236, 8, 122, 0.28);
+  background-color: rgba(56, 36, 24, 0.14);
+  color: var(--ink-primary);
 }
 
 :focus-visible {
-  outline: 2px solid var(--magenta);
-  outline-offset: 3px;
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  html {
+    scroll-behavior: auto;
+  }
+
+  .hero-enter,
+  .hero-enter-sm {
+    animation-name: bhf-fade-only;
+    animation-duration: 180ms;
+    animation-delay: 0ms !important;
+  }
+
+  .group:hover .media-zoom,
+  .group:hover .arrow-nudge,
+  .btn-cta:active,
+  .btn-secondary:active,
+  .btn-espresso:active,
+  .link-underline:active,
+  .pressable:active {
+    transform: none !important;
   }
 }

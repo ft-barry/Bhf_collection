@@ -1,29 +1,27 @@
-import Header from "./components/layout/Header";
-import Footer from "./components/layout/Footer";
-import Hero from "./components/home/Hero";
-import Categories from "./components/home/Categories";
-import Editorial from "./components/home/Editorial";
-import Studio from "./components/home/Studio";
-import Discovery from "./components/home/Discovery";
-import Instagram from "./components/home/Instagram";
-import Closing from "./components/home/Closing";
+import Header from "@/components/layout/Header";
+import Footer from "@/components/layout/Footer";
+import Hero from "@/components/home/Hero";
+import EditStrip from "@/components/home/EditStrip";
+import HomeStorefront from "@/components/home/HomeStorefront";
+import { getShopCategories, getShopProducts } from "@/lib/shop/queries";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
+  const [categories, products] = await Promise.all([
+    getShopCategories(),
+    getShopProducts(),
+  ]);
+
   return (
-    <>
+    <div className="min-h-screen overflow-x-clip bg-ground text-[#382418]">
       <Header />
-
-      <main className="min-h-screen overflow-x-clip bg-white text-[#1d1d1f]">
+      <main>
         <Hero />
-        <Categories />
-        <Editorial />
-        <Studio />
-        <Discovery />
-        <Instagram />
-        <Closing />
+        <EditStrip products={products} totalProductCount={products.length} />
+        <HomeStorefront categories={categories} products={products} />
       </main>
-
       <Footer />
-    </>
+    </div>
   );
 }

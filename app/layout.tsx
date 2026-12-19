@@ -1,7 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Cormorant_Garamond, Plus_Jakarta_Sans } from "next/font/google";
-import MotionProvider from "./components/layout/MotionProvider";
+import MotionProvider from "@/components/layout/MotionProvider";
+import { CartProvider } from "@/components/cart/CartProvider";
+import CartDrawer from "@/components/cart/CartDrawer";
 import "./globals.css";
 
 const cormorant = Cormorant_Garamond({
@@ -20,9 +22,17 @@ const jakarta = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "BHF COLLECTION | Luxury Makeup & Lace Wigs",
+  title: "BHF COLLECTION | Luxury Beauty, Complexion & Lace Wig Care Kenya",
   description:
-    "Discover BHF COLLECTION. Luxury makeup and lace wigs crafted for royalty, individuality and self-expression.",
+    "Discover BHF COLLECTION — Kenya's curated luxury beauty storefront for authentic makeup, melanin-rich complexion essentials, skincare, and Perfect Line Swiss lace wig care. Retail & wholesale in KES.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  themeColor: "#F2EBDA",
 };
 
 export default function RootLayout({
@@ -32,8 +42,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className={`${cormorant.variable} ${jakarta.variable}`}>
-      <body className="bg-white font-sans text-[#1d1d1f] antialiased">
-        <MotionProvider>{children}</MotionProvider>
+      <body className="bg-ground font-sans text-[#382418] antialiased">
+        <MotionProvider>
+          <CartProvider>
+            {children}
+            <CartDrawer />
+          </CartProvider>
+        </MotionProvider>
       </body>
     </html>
   );
