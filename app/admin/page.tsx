@@ -4,10 +4,14 @@ import { ArrowRight, ShieldAlert } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
 import AdminDashboardClient, {
+  type AdminCategoryOption,
   type AdminEnquiry,
+  type AdminLowStockItem,
   type AdminOrder,
   type AdminOrderItem,
+  type AdminOverviewStats,
   type AdminProductRow,
+  type AdminStaffMemberRow,
   type AdminWholesaleApplication,
 } from "@/components/admin/AdminDashboardClient";
 import { getAdminStaffContext } from "@/lib/admin/auth";
@@ -75,6 +79,8 @@ export default async function AdminPage() {
     );
   }
 
+  const canViewStaff = staff.role === "owner" || staff.role === "manager";
+
   // Fetch permitted datasets in parallel based on staff role
   const [
     ordersRes,
@@ -85,6 +91,8 @@ export default async function AdminPage() {
     pricesRes,
     inventoryRes,
     enquiriesRes,
+    categoriesRes,
+    staffRes,
   ] = await Promise.all([
     staff.canManageOrders
       ? supabase
@@ -93,7 +101,7 @@ export default async function AdminPage() {
             "id, order_number, customer_email, customer_phone, currency_code, status, total_amount, sales_channel, shipping_address, customer_notes, created_at"
           )
           .order("created_at", { ascending: false })
-          .limit(50)
+          .limit(100)
       : Promise.resolve({ data: [] }),
 
     staff.canReviewWholesale
@@ -142,7 +150,6 @@ export default async function AdminPage() {
       ? supabase
           .from("inventory")
           .select("product_id, variant_id, quantity_on_hand, quantity_reserved")
-          .is("variant_id", null)
       : Promise.resolve({ data: [] }),
 
     staff.canManageOrders
@@ -153,6 +160,21 @@ export default async function AdminPage() {
           )
           .order("created_at", { ascending: false })
           .limit(40)
+      : Promise.resolve({ data: [] }),
+
+    staff.canManageCatalogue
+      ? supabase
+          .from("categories")
+          .select("id, name, slug")
+          .eq("is_active", true)
+          .order("display_order", { ascending: true })
+      : Promise.resolve({ data: [] }),
+
+    canViewStaff
+      ? supabase
+          .from("staff_members")
+          .select("user_id, role, is_active, created_at")
+          .order("created_at", { ascending: true })
       : Promise.resolve({ data: [] }),
   ]);
 
@@ -233,6 +255,20 @@ export default async function AdminPage() {
     }
   }
 
+  const stockByKey = new Map<string, { onHand: number; reserved: number }>();
+  for (const inv of (inventoryRes.data ?? []) as Array<{
+    product_id: string;
+    variant_id: string | null;
+    quantity_on_hand: number;
+    quantity_reserved: number;
+  }>) {
+    const invKey = `${inv.product_id}:${inv.variant_id ?? "base"}`;
+    stockByKey.set(invKey, {
+      onHand: inv.quantity_on_hand,
+      reserved: inv.quantity_reserved,
+    });
+  }
+
   const variantsByProduct = new Map<
     string,
     Array<{
@@ -242,6 +278,8 @@ export default async function AdminPage() {
       retail_kes: number | null;
       wholesale_kes: number | null;
       wholesale_min_qty: number;
+      quantity_on_hand: number;
+      quantity_reserved: number;
     }>
   >();
 
@@ -253,6 +291,10 @@ export default async function AdminPage() {
   }>) {
     const vKey = `${v.product_id}:${v.id}`;
     const vWh = wholesalePriceByKey.get(vKey);
+    const vInv = stockByKey.get(vKey);
+    const baseInv = stockByKey.get(`${v.product_id}:base`);
+    const resolvedInv = vInv ?? baseInv ?? { onHand: 0, reserved: 0 };
+
     const list = variantsByProduct.get(v.product_id) ?? [];
     list.push({
       id: v.id,
@@ -261,23 +303,10 @@ export default async function AdminPage() {
       retail_kes: retailPriceByKey.get(vKey) ?? null,
       wholesale_kes: vWh ? vWh.amount : null,
       wholesale_min_qty: vWh ? vWh.minQty : 3,
+      quantity_on_hand: resolvedInv.onHand,
+      quantity_reserved: resolvedInv.reserved,
     });
     variantsByProduct.set(v.product_id, list);
-  }
-
-  const stockByProduct = new Map<
-    string,
-    { onHand: number; reserved: number }
-  >();
-  for (const inv of (inventoryRes.data ?? []) as Array<{
-    product_id: string;
-    quantity_on_hand: number;
-    quantity_reserved: number;
-  }>) {
-    stockByProduct.set(inv.product_id, {
-      onHand: inv.quantity_on_hand,
-      reserved: inv.quantity_reserved,
-    });
   }
 
   const products: AdminProductRow[] = (
@@ -292,7 +321,7 @@ export default async function AdminPage() {
   ).map((p) => {
     const baseKey = `${p.id}:base`;
     const wh = wholesalePriceByKey.get(baseKey);
-    const inv = stockByProduct.get(p.id);
+    const inv = stockByKey.get(baseKey);
     return {
       ...p,
       primary_image_url: primaryImageByProduct.get(p.id) ?? FALLBACK_IMAGE,
@@ -305,41 +334,114 @@ export default async function AdminPage() {
     };
   });
 
+  // Compute live low-stock alerts (available <= 5 across active products/variants)
+  const lowStockItems: AdminLowStockItem[] = [];
+  for (const product of products) {
+    if (product.status === "archived") continue;
+    if (product.variants.length > 0) {
+      for (const variant of product.variants) {
+        const available = Math.max(
+          0,
+          variant.quantity_on_hand - variant.quantity_reserved
+        );
+        if (available <= 5) {
+          lowStockItems.push({
+            key: `${product.id}:${variant.id}`,
+            productId: product.id,
+            variantId: variant.id,
+            productName: product.name,
+            variantLabel: variant.name,
+            available,
+            onHand: variant.quantity_on_hand,
+          });
+        }
+      }
+    } else {
+      const available = Math.max(
+        0,
+        product.quantity_on_hand - product.quantity_reserved
+      );
+      if (available <= 5) {
+        lowStockItems.push({
+          key: `${product.id}:base`,
+          productId: product.id,
+          variantId: null,
+          productName: product.name,
+          variantLabel: null,
+          available,
+          onHand: product.quantity_on_hand,
+        });
+      }
+    }
+  }
+  lowStockItems.sort((a, b) => a.available - b.available);
+
+  // Compute live KPI & Order Status Breakdown
+  const PAID_STATUSES = new Set([
+    "confirmed",
+    "processing",
+    "shipped",
+    "delivered",
+  ]);
+  let totalSalesKes = 0;
+  let paidOrderCount = 0;
+  const statusCounts = {
+    pending: 0,
+    confirmed: 0,
+    processing: 0,
+    shipped: 0,
+    delivered: 0,
+    cancelled: 0,
+  };
+
+  for (const order of orders) {
+    if (PAID_STATUSES.has(order.status)) {
+      totalSalesKes += Number(order.total_amount || 0);
+      paidOrderCount += 1;
+    }
+    if (order.status === "pending") statusCounts.pending += 1;
+    else if (order.status === "confirmed") statusCounts.confirmed += 1;
+    else if (order.status === "processing") statusCounts.processing += 1;
+    else if (order.status === "shipped") statusCounts.shipped += 1;
+    else if (order.status === "delivered") statusCounts.delivered += 1;
+    else if (order.status === "cancelled" || order.status === "refunded") {
+      statusCounts.cancelled += 1;
+    }
+  }
+
+  const pendingWholesaleCount = wholesaleApplications.filter(
+    (app) => app.status === "pending"
+  ).length;
+
+  const overviewStats: AdminOverviewStats = {
+    totalSalesKes,
+    paidOrderCount,
+    totalOrderCount: orders.length,
+    pendingOrdersCount: statusCounts.pending,
+    lowStockCount: lowStockItems.length,
+    pendingWholesaleCount,
+    statusCounts,
+    lowStockItems,
+  };
+
   const enquiries = (enquiriesRes.data ?? []) as AdminEnquiry[];
+  const categories = (categoriesRes.data ?? []) as AdminCategoryOption[];
+  const staffMembers = (staffRes.data ?? []) as AdminStaffMemberRow[];
 
   return (
     <>
       <Header />
 
       <main className="min-h-screen overflow-x-clip bg-ground text-[#382418]">
-        <section className="border-b border-[#382418]/14 bg-ground py-10 sm:py-14">
-          <div className="container-bhf flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-            <div>
-              <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-[#6f584a]">
-                Staff Operations · {staff.role.replace("_", " ")}
-              </p>
-              <h1 className="mt-2 font-serif text-4xl leading-[1.06] font-medium text-[#382418]">
-                BHF Store <span className="italic">Admin.</span>
-              </h1>
-              <p className="mt-2 text-[14px] text-[#6f584a]">
-                Manage orders, review wholesale partners, adjust stock, set KES
-                prices and upload real product photography.
-              </p>
-            </div>
-
-            <Link href="/shop" className="btn-secondary">
-              View Live Storefront
-              <ArrowRight size={14} />
-            </Link>
-          </div>
-        </section>
-
         <AdminDashboardClient
           staff={staff}
           orders={orders}
           wholesaleApplications={wholesaleApplications}
           products={products}
           enquiries={enquiries}
+          categories={categories}
+          staffMembers={staffMembers}
+          overviewStats={overviewStats}
         />
       </main>
 

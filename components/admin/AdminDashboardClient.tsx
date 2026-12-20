@@ -5,12 +5,16 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  ArrowUpRight,
   Check,
   ChevronDown,
   ImagePlus,
+  LayoutDashboard,
   Mail,
   Package,
+  Plus,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Sparkles,
   Users,
@@ -18,6 +22,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { AdminStaffContext } from "@/lib/admin/auth";
+import BhfMark from "@/components/ui/BhfMark";
 import {
   adjustInventoryAction,
   reviewWholesaleAction,
@@ -26,6 +31,14 @@ import {
   updateProductPriceAction,
   updateProductStatusAction,
 } from "@/app/admin/actions";
+import {
+  AddProductModal,
+  AddVariantModal,
+  type AdminCategoryOption,
+} from "./AdminModals";
+import AdminOverviewTab from "./AdminOverviewTab";
+
+export type { AdminCategoryOption };
 
 export type AdminOrderItem = {
   id: string;
@@ -73,6 +86,8 @@ export type AdminVariantPriceRow = {
   retail_kes: number | null;
   wholesale_kes: number | null;
   wholesale_min_qty: number;
+  quantity_on_hand: number;
+  quantity_reserved: number;
 };
 
 export type AdminProductRow = {
@@ -101,7 +116,48 @@ export type AdminEnquiry = {
   created_at: string;
 };
 
-type AdminTab = "orders" | "wholesale" | "catalogue" | "enquiries";
+export type AdminStaffMemberRow = {
+  user_id: string;
+  role: string;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type AdminLowStockItem = {
+  key: string;
+  productId: string;
+  variantId: string | null;
+  productName: string;
+  variantLabel: string | null;
+  available: number;
+  onHand: number;
+};
+
+export type AdminOverviewStats = {
+  totalSalesKes: number;
+  paidOrderCount: number;
+  totalOrderCount: number;
+  pendingOrdersCount: number;
+  lowStockCount: number;
+  pendingWholesaleCount: number;
+  statusCounts: {
+    pending: number;
+    confirmed: number;
+    processing: number;
+    shipped: number;
+    delivered: number;
+    cancelled: number;
+  };
+  lowStockItems: AdminLowStockItem[];
+};
+
+export type AdminTab =
+  | "overview"
+  | "catalogue"
+  | "orders"
+  | "wholesale"
+  | "enquiries"
+  | "staff";
 
 const ORDER_STATUSES = [
   "pending",
@@ -143,23 +199,23 @@ export default function AdminDashboardClient({
   wholesaleApplications,
   products,
   enquiries,
+  categories,
+  staffMembers,
+  overviewStats,
 }: {
   staff: AdminStaffContext;
   orders: AdminOrder[];
   wholesaleApplications: AdminWholesaleApplication[];
   products: AdminProductRow[];
   enquiries: AdminEnquiry[];
+  categories: AdminCategoryOption[];
+  staffMembers: AdminStaffMemberRow[];
+  overviewStats: AdminOverviewStats;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
-  const defaultTab: AdminTab = staff.canManageOrders
-    ? "orders"
-    : staff.canManageCatalogue
-      ? "catalogue"
-      : "wholesale";
-
-  const [activeTab, setActiveTab] = useState<AdminTab>(defaultTab);
+  const [activeTab, setActiveTab] = useState<AdminTab>("overview");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(
     null
   );
@@ -167,6 +223,9 @@ export default function AdminDashboardClient({
   const [uploadingProductId, setUploadingProductId] = useState<string | null>(
     null
   );
+  const [addProductOpen, setAddProductOpen] = useState(false);
+  const [addVariantProduct, setAddVariantProduct] =
+    useState<AdminProductRow | null>(null);
 
   // Local editable drafts per product ID (and per variant ID)
   const [priceDrafts, setPriceDrafts] = useState<
@@ -248,14 +307,9 @@ export default function AdminDashboardClient({
     );
   }, [products, catalogueSearch]);
 
-  const pendingWholesaleCount = wholesaleApplications.filter(
-    (a) => a.status === "pending"
-  ).length;
-  const pendingOrdersCount = orders.filter((o) => o.status === "pending").length;
-
-  const handleOrderStatus = (orderId: string, status: string) => {
+  const handleOrderStatus = (orderId: string, newStatus: string) => {
     startTransition(async () => {
-      const res = await updateOrderStatusAction(orderId, status);
+      const res = await updateOrderStatusAction(orderId, newStatus);
       showNotice(res.ok, res.message);
       if (res.ok) router.refresh();
     });
@@ -272,59 +326,134 @@ export default function AdminDashboardClient({
     });
   };
 
-  const handleSavePrice = (
-    product: AdminProductRow,
-    channel: "retail" | "wholesale",
-    variant?: AdminVariantPriceRow
-  ) => {
-    const draft = variant
-      ? getVariantDraft(product, variant)
-      : getDraft(product);
-    const amount = Number(channel === "retail" ? draft.retail : draft.wholesale);
-    const minQty = channel === "wholesale" ? Number(draft.minQty) || 3 : 1;
-
-    if (!Number.isFinite(amount) || amount < 0) {
-      showNotice(false, "Enter a valid KES amount.");
-      return;
-    }
+  const handleSavePrices = (product: AdminProductRow) => {
+    const draft = getDraft(product);
+    const retailNum = Number(draft.retail);
+    const wholesaleNum = Number(draft.wholesale);
+    const minQtyNum = Math.max(1, Number(draft.minQty) || 3);
 
     startTransition(async () => {
-      const res = await updateProductPriceAction(
-        product.id,
-        channel,
-        amount,
-        minQty,
-        variant?.id ?? null
-      );
-      const label = variant
-        ? `${product.name} (${variant.name})`
-        : product.name;
-      showNotice(res.ok, `${label}: ${res.message}`);
-      if (res.ok) router.refresh();
+      const messages: string[] = [];
+      let allOk = true;
+
+      if (draft.retail.trim() !== "" && Number.isFinite(retailNum)) {
+        const res = await updateProductPriceAction(
+          product.id,
+          "retail",
+          retailNum,
+          1
+        );
+        if (!res.ok) allOk = false;
+        messages.push(res.message);
+      }
+
+      if (draft.wholesale.trim() !== "" && Number.isFinite(wholesaleNum)) {
+        const res = await updateProductPriceAction(
+          product.id,
+          "wholesale",
+          wholesaleNum,
+          minQtyNum
+        );
+        if (!res.ok) allOk = false;
+        messages.push(res.message);
+      }
+
+      if (messages.length === 0) {
+        showNotice(false, "Enter a retail or wholesale KES amount first.");
+        return;
+      }
+
+      showNotice(allOk, `${product.name}: ${messages.join(" ")}`);
+      if (allOk) router.refresh();
     });
   };
 
-  const handleAdjustStock = (product: AdminProductRow, sign: 1 | -1) => {
+  const handleSaveVariantPrices = (
+    product: AdminProductRow,
+    variant: AdminVariantPriceRow
+  ) => {
+    const draft = getVariantDraft(product, variant);
+    const retailNum = Number(draft.retail);
+    const wholesaleNum = Number(draft.wholesale);
+    const minQtyNum = Math.max(1, Number(draft.minQty) || 3);
+
+    startTransition(async () => {
+      const messages: string[] = [];
+      let allOk = true;
+
+      if (draft.retail.trim() !== "" && Number.isFinite(retailNum)) {
+        const res = await updateProductPriceAction(
+          product.id,
+          "retail",
+          retailNum,
+          1,
+          variant.id
+        );
+        if (!res.ok) allOk = false;
+        messages.push(res.message);
+      }
+
+      if (draft.wholesale.trim() !== "" && Number.isFinite(wholesaleNum)) {
+        const res = await updateProductPriceAction(
+          product.id,
+          "wholesale",
+          wholesaleNum,
+          minQtyNum,
+          variant.id
+        );
+        if (!res.ok) allOk = false;
+        messages.push(res.message);
+      }
+
+      if (messages.length === 0) {
+        showNotice(false, "Enter a retail or wholesale KES amount first.");
+        return;
+      }
+
+      showNotice(
+        allOk,
+        `${product.name} (${variant.name}): ${messages.join(" ")}`
+      );
+      if (allOk) router.refresh();
+    });
+  };
+
+  const handleStockAdjust = (product: AdminProductRow, sign: 1 | -1) => {
     const draft = getDraft(product);
-    const magnitude = Math.abs(Math.floor(Number(draft.stockDelta) || 0));
-    if (magnitude <= 0) {
+    const qty = Math.abs(parseInt(draft.stockDelta, 10));
+    if (!Number.isInteger(qty) || qty === 0) {
       showNotice(false, "Enter a whole number greater than 0.");
       return;
     }
 
-    const delta = sign * magnitude;
     startTransition(async () => {
       const res = await adjustInventoryAction(
         product.id,
-        delta,
-        delta > 0 ? "Admin restock" : "Admin stock correction"
+        qty * sign,
+        sign > 0 ? "Admin restock" : "Admin stock deduction"
       );
       showNotice(res.ok, `${product.name}: ${res.message}`);
       if (res.ok) router.refresh();
     });
   };
 
-  const handleToggleProductStatus = (
+  const handleQuickRestock = (item: AdminLowStockItem) => {
+    startTransition(async () => {
+      const res = await adjustInventoryAction(
+        item.productId,
+        10,
+        "Quick restock (+10) from Owner Overview",
+        item.variantId
+      );
+      const label = item.variantLabel
+        ? `${item.productName} (${item.variantLabel})`
+        : item.productName;
+      showNotice(res.ok, `${label}: ${res.message}`);
+      if (res.ok) router.refresh();
+    });
+  };
+
+  const handleProductStatus = (
     product: AdminProductRow,
     status: "draft" | "active" | "archived",
     isFeatured: boolean
@@ -370,7 +499,10 @@ export default function AdminDashboardClient({
         });
 
       if (uploadError) {
-        showNotice(false, `Upload failed: ${uploadError.message}`);
+        showNotice(
+          false,
+          "Photo upload failed. Ensure the file is JPEG, PNG, or WebP under 5 MB."
+        );
         return;
       }
 
@@ -392,13 +524,28 @@ export default function AdminDashboardClient({
     }
   };
 
-  const tabs: Array<{
+  const canViewStaff = staff.role === "owner" || staff.role === "manager";
+
+  const navItems: Array<{
     id: AdminTab;
     label: string;
-    count: number;
+    count?: number;
     visible: boolean;
-    icon: typeof ShoppingBag;
+    icon: typeof LayoutDashboard;
   }> = [
+    {
+      id: "overview",
+      label: "Overview",
+      visible: true,
+      icon: LayoutDashboard,
+    },
+    {
+      id: "catalogue",
+      label: "Products",
+      count: products.length,
+      visible: staff.canManageCatalogue,
+      icon: Package,
+    },
     {
       id: "orders",
       label: "Orders",
@@ -409,16 +556,9 @@ export default function AdminDashboardClient({
     {
       id: "wholesale",
       label: "Wholesale",
-      count: wholesaleApplications.length,
+      count: overviewStats.pendingWholesaleCount,
       visible: staff.canReviewWholesale,
       icon: Users,
-    },
-    {
-      id: "catalogue",
-      label: "Catalogue & Photos",
-      count: products.length,
-      visible: staff.canManageCatalogue,
-      icon: Package,
     },
     {
       id: "enquiries",
@@ -427,413 +567,508 @@ export default function AdminDashboardClient({
       visible: staff.canManageOrders,
       icon: Mail,
     },
+    {
+      id: "staff",
+      label: "Staff",
+      count: staffMembers.length,
+      visible: canViewStaff,
+      icon: ShieldCheck,
+    },
   ];
 
+  const visibleNav = navItems.filter((item) => item.visible);
+
   return (
-    <section className="bg-ground py-10 sm:py-14">
-      <div className="container-bhf">
-        {/* KPI summary cards */}
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-          <div className="rounded-2xl border border-[#e8dfcc] bg-white p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6f584a]">
-              Pending Orders
-            </p>
-            <p className="tabular-nums mt-2 font-serif text-[32px] font-medium leading-none text-[#382418]">
-              {pendingOrdersCount}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-[#e8dfcc] bg-white p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6f584a]">
-              Wholesale Pending
-            </p>
-            <p className="tabular-nums mt-2 font-serif text-[32px] font-medium leading-none text-[#382418]">
-              {pendingWholesaleCount}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-[#e8dfcc] bg-white p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6f584a]">
-              Active Products
-            </p>
-            <p className="tabular-nums mt-2 font-serif text-[32px] font-medium leading-none text-[#382418]">
-              {products.filter((p) => p.status === "active").length}
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-[#e8dfcc] bg-white p-5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#6f584a]">
-              Customer Enquiries
-            </p>
-            <p className="tabular-nums mt-2 font-serif text-[32px] font-medium leading-none text-[#382418]">
-              {enquiries.length}
-            </p>
-          </div>
-        </div>
-
-        {/* Status Toast */}
-        {notice && (
-          <div
-            role={notice.ok ? "status" : "alert"}
-            aria-live="polite"
-            className={`mt-6 flex items-center justify-between gap-4 rounded-xl border px-4 py-3 text-[13px] ${
-              notice.ok
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-red-200 bg-red-50 text-red-700"
-            }`}
-          >
-            <span>{notice.text}</span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              aria-label="Dismiss notification"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-full hover:bg-black/5"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        )}
-
-        {/* Tab Bar */}
-        <div
-          role="tablist"
-          aria-label="Admin sections"
-          className="mt-8 flex flex-wrap gap-2 border-b border-[#e8dfcc] pb-5"
-        >
-          {tabs
-            .filter((t) => t.visible)
-            .map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`pressable inline-flex min-h-11 items-center gap-2 rounded-full border px-4 text-[12px] font-medium uppercase tracking-[0.08em] transition-colors ${
-                    active
-                      ? "border-[#382418] bg-[#382418] text-[#f2ebda]"
-                      : "border-[#e8dfcc] bg-white text-[#6f584a] hover:border-[#382418] hover:text-[#382418]"
-                  }`}
-                >
-                  <Icon size={15} />
-                  {tab.label}
+    <section className="container-bhf py-6 pb-20 sm:py-8">
+      {/* Mobile Scrollable Pill Tabs (< lg) */}
+      <div className="mb-5 lg:hidden">
+        <div className="flex items-center gap-2 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {visibleNav.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`pressable inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium transition-colors ${
+                  active
+                    ? "bg-[#382418] text-[#f2ebda]"
+                    : "border border-[#382418]/16 bg-[#faf6ee] text-[#382418] hover:bg-[#e8dfcc]"
+                }`}
+              >
+                <Icon size={14} />
+                <span>{tab.label}</span>
+                {typeof tab.count === "number" && (
                   <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] ${
+                    className={`tabular-nums rounded-full px-2 py-0.5 text-[11px] ${
                       active
-                        ? "bg-white/15 text-white"
-                        : "bg-[#f2ebda] text-[#382418]"
+                        ? "bg-[#f2ebda]/18 text-[#f2ebda]"
+                        : "bg-[#e8dfcc] text-[#382418]"
                     }`}
                   >
                     {tab.count}
                   </span>
-                </button>
-              );
-            })}
+                )}
+              </button>
+            );
+          })}
+
+          <Link
+            href="/shop"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#382418]/16 bg-[#faf6ee] px-4 py-2 text-[13px] font-medium text-[#382418] hover:bg-[#e8dfcc]"
+          >
+            <span>Live Store</span>
+            <ArrowUpRight size={14} />
+          </Link>
         </div>
+      </div>
 
-        {/* 1. ORDERS TAB */}
-        {activeTab === "orders" && (
-          <div className="mt-8 space-y-5">
-            {orders.length > 0 ? (
-              orders.map((order) => {
-                const recipient =
-                  typeof order.shipping_address?.recipient_name === "string"
-                    ? order.shipping_address.recipient_name
-                    : order.customer_email;
-                const city =
-                  typeof order.shipping_address?.city === "string"
-                    ? order.shipping_address.city
-                    : "";
-                const line1 =
-                  typeof order.shipping_address?.address_line_1 === "string"
-                    ? order.shipping_address.address_line_1
-                    : "";
+      <div className="grid items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-8">
+        {/* Desktop Espresso Sidebar (lg+) */}
+        <aside className="sticky top-20 hidden flex-col justify-between rounded-2xl bg-[#382418] p-4 text-[#f2ebda] lg:flex">
+          <div>
+            <div className="flex items-center gap-2.5 border-b border-[#f2ebda]/12 px-2 pb-4">
+              <BhfMark tone="cream" className="h-5 w-5 shrink-0" />
+              <div className="min-w-0">
+                <p className="truncate font-serif text-[15px] font-medium tracking-[0.12em]">
+                  BHF ADMIN
+                </p>
+                <p className="truncate text-[11px] capitalize text-[#f2ebda]/65">
+                  {staff.role.replace("_", " ")}
+                </p>
+              </div>
+            </div>
 
+            <nav aria-label="Admin sections" className="mt-4 space-y-1">
+              {visibleNav.map((tab) => {
+                const Icon = tab.icon;
+                const active = activeTab === tab.id;
                 return (
-                  <article
-                    key={order.id}
-                    className="rounded-2xl border border-[#e8e5e0] bg-white p-6"
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setActiveTab(tab.id)}
+                    className={`pressable flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-[13px] font-medium transition-colors ${
+                      active
+                        ? "bg-[#8cc9ff] text-[#382418]"
+                        : "text-[#f2ebda]/85 hover:bg-[#f2ebda]/10 hover:text-[#f2ebda]"
+                    }`}
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#e8e5e0] pb-4">
-                      <div>
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#382418]">
-                          {order.order_number} · {order.sales_channel}
-                        </p>
-                        <h3 className="mt-1 font-serif text-[22px] font-medium text-[#141414]">
-                          {recipient}
-                        </h3>
-                        <p className="mt-1 text-[13px] text-[#66666b]">
-                          {order.customer_email}
-                          {order.customer_phone
-                            ? ` · ${order.customer_phone}`
-                            : ""}
-                        </p>
-                        {(line1 || city) && (
-                          <p className="mt-0.5 text-[12px] text-[#66666b]">
-                            {[line1, city].filter(Boolean).join(", ")}
-                          </p>
-                        )}
-                      </div>
+                    <span className="inline-flex items-center gap-2.5">
+                      <Icon size={15} />
+                      <span>{tab.label}</span>
+                    </span>
+                    {typeof tab.count === "number" && (
+                      <span
+                        className={`tabular-nums rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          active
+                            ? "bg-[#382418]/15 text-[#382418]"
+                            : "bg-[#f2ebda]/14 text-[#f2ebda]"
+                        }`}
+                      >
+                        {tab.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
 
-                      <div className="flex flex-col items-start gap-2 sm:items-end">
-                        <p className="text-[16px] font-medium text-[#141414]">
-                          {formatKes(order.total_amount)}
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <label
-                            htmlFor={`order-status-${order.id}`}
-                            className="sr-only"
-                          >
-                            Update status for {order.order_number}
-                          </label>
+          <div className="mt-8 border-t border-[#f2ebda]/12 pt-4">
+            <Link
+              href="/shop"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-11 items-center justify-between rounded-xl px-3 py-2 text-[13px] font-medium text-[#f2ebda]/85 transition-colors hover:bg-[#f2ebda]/10 hover:text-[#f2ebda]"
+            >
+              <span>View Live Store</span>
+              <ArrowUpRight size={15} />
+            </Link>
+          </div>
+        </aside>
+
+        {/* Main Workspace */}
+        <div className="min-w-0">
+          {/* Status Banner */}
+          {notice && (
+            <div
+              role={notice.ok ? "status" : "alert"}
+              aria-live="polite"
+              className={`mb-5 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-[13px] ${
+                notice.ok
+                  ? "border-[#24563e]/25 bg-[#24563e]/8 text-[#24563e]"
+                  : "border-[#8e2a2a]/25 bg-[#8e2a2a]/6 text-[#8e2a2a]"
+              }`}
+            >
+              <span>{notice.text}</span>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                aria-label="Dismiss message"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full opacity-70 hover:opacity-100"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* TAB 0: OWNER OVERVIEW */}
+          {activeTab === "overview" && (
+            <AdminOverviewTab
+              staff={staff}
+              stats={overviewStats}
+              orders={orders}
+              enquiries={enquiries}
+              wholesaleApplications={wholesaleApplications}
+              isPending={isPending}
+              onNavigateTab={setActiveTab}
+              onOpenAddProduct={() => setAddProductOpen(true)}
+              onQuickRestock={handleQuickRestock}
+            />
+          )}
+
+          {/* TAB 1: ORDERS */}
+          {activeTab === "orders" && staff.canManageOrders && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-serif text-[28px] font-medium text-[#382418]">
+                    Orders
+                  </h2>
+                  <p className="text-[13px] text-[#6f584a]">
+                    Update fulfillment statuses and reconcile reserved stock.
+                  </p>
+                </div>
+              </div>
+
+              {orders.length === 0 ? (
+                <div className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-8 text-[14px] text-[#6f584a]">
+                  No orders have been placed yet.
+                </div>
+              ) : (
+                orders.map((order) => {
+                  const ship = order.shipping_address ?? {};
+                  const city =
+                    typeof ship.city === "string" ? ship.city : "Kenya";
+                  const recipient =
+                    typeof ship.recipient_name === "string"
+                      ? ship.recipient_name
+                      : order.customer_email;
+                  const line1 =
+                    typeof ship.address_line_1 === "string"
+                      ? ship.address_line_1
+                      : "";
+                  const created = new Date(order.created_at).toLocaleString(
+                    "en-KE",
+                    {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    }
+                  );
+
+                  return (
+                    <article
+                      key={order.id}
+                      className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-5 sm:p-6"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#382418]/12 pb-4">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[12px] font-semibold uppercase tracking-[0.14em] text-[#382418]">
+                              {order.order_number}
+                            </span>
+                            <span className="rounded-full bg-[#e8dfcc] px-2.5 py-0.5 text-[11px] font-medium uppercase text-[#382418]">
+                              {order.sales_channel}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[13px] text-[#6f584a]">
+                            {recipient} · {order.customer_email}
+                            {order.customer_phone
+                              ? ` · ${order.customer_phone}`
+                              : ""}
+                          </p>
+                          <p className="mt-0.5 text-[12px] text-[#6f584a]">
+                            {line1 ? `${line1}, ` : ""}
+                            {city} · {created}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span className="tabular-nums text-[15px] font-semibold text-[#382418]">
+                            {formatKes(order.total_amount)}
+                          </span>
+
                           <select
-                            id={`order-status-${order.id}`}
+                            aria-label={`Status for ${order.order_number}`}
                             value={order.status}
                             disabled={isPending}
                             onChange={(e) =>
                               handleOrderStatus(order.id, e.target.value)
                             }
-                            className={compactInput}
+                            className={`${compactInput} min-h-10 font-medium capitalize`}
                           >
-                            {ORDER_STATUSES.map((st) => (
-                              <option key={st} value={st}>
-                                {st.charAt(0).toUpperCase() + st.slice(1)}
+                            {ORDER_STATUSES.map((s) => (
+                              <option key={s} value={s}>
+                                {s}
                               </option>
                             ))}
                           </select>
                         </div>
                       </div>
-                    </div>
 
-                    {order.items.length > 0 && (
-                      <ul className="mt-4 divide-y divide-[#e8e5e0] text-[13px]">
-                        {order.items.map((item) => (
-                          <li
-                            key={item.id}
-                            className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
-                          >
-                            <span className="text-[#141414]">
-                              {item.quantity} × {item.product_name}
-                              {item.variant_name
-                                ? ` (${item.variant_name})`
-                                : ""}
-                            </span>
-                            <span className="font-medium text-[#141414]">
-                              {formatKes(item.line_total)}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
+                      {order.items.length > 0 && (
+                        <ul className="mt-3 divide-y divide-[#382418]/10 text-[13px]">
+                          {order.items.map((item) => (
+                            <li
+                              key={item.id}
+                              className="flex items-center justify-between gap-4 py-2 first:pt-0 last:pb-0"
+                            >
+                              <span className="text-[#382418]">
+                                {item.product_name}
+                                {item.variant_name
+                                  ? ` (${item.variant_name})`
+                                  : ""}{" "}
+                                <span className="text-[#6f584a]">
+                                  × {item.quantity}
+                                </span>
+                              </span>
+                              <span className="tabular-nums shrink-0 font-medium text-[#382418]">
+                                {formatKes(item.line_total)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
 
-                    {order.customer_notes && (
-                      <p className="mt-3 rounded-xl bg-[#faf8f5] px-3.5 py-2.5 text-[12px] text-[#66666b]">
-                        <span className="font-medium text-[#141414]">
-                          Note:
-                        </span>{" "}
-                        {order.customer_notes}
-                      </p>
-                    )}
-                  </article>
-                );
-              })
-            ) : (
-              <div className="rounded-2xl border border-[#e8e5e0] bg-white p-10">
-                <p className="font-serif text-[24px] font-medium text-[#141414]">
-                  No orders received yet.
-                </p>
-                <p className="mt-2 text-[14px] text-[#66666b]">
-                  Customer orders placed at `/checkout` will appear here with
-                  instant status and stock reconciliation controls.
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* 2. WHOLESALE TAB */}
-        {activeTab === "wholesale" && (
-          <div className="mt-8 space-y-5">
-            {wholesaleApplications.length > 0 ? (
-              wholesaleApplications.map((app) => (
-                <article
-                  key={app.id}
-                  className="rounded-2xl border border-[#e8e5e0] bg-white p-6"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <span
-                        className={`inline-flex rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-widest ${
-                          app.status === "approved"
-                            ? "bg-emerald-50 text-emerald-700"
-                            : app.status === "rejected"
-                              ? "bg-red-50 text-red-700"
-                              : "bg-[#382418]/10 text-[#382418]"
-                        }`}
-                      >
-                        {app.status}
-                      </span>
-
-                      <h3 className="mt-2.5 font-serif text-[24px] font-medium text-[#141414]">
-                        {app.business_name}
-                      </h3>
-
-                      <p className="mt-1 text-[13px] text-[#66666b]">
-                        {app.business_email} · {app.business_phone} ·{" "}
-                        {app.country_code}
-                      </p>
-
-                      {(app.business_website || app.registration_number) && (
-                        <p className="mt-1 text-[12px] text-[#66666b]">
-                          {[app.business_website, app.registration_number]
-                            .filter(Boolean)
-                            .join(" · ")}
+                      {order.customer_notes && (
+                        <p className="mt-3 rounded-xl bg-[#e8dfcc]/70 px-3.5 py-2 text-[12px] text-[#382418]">
+                          <strong className="font-semibold">Note:</strong>{" "}
+                          {order.customer_notes}
                         </p>
                       )}
-
-                      {app.estimated_monthly_order_value !== null && (
-                        <p className="mt-1 text-[12px] font-medium text-[#141414]">
-                          Est. monthly spend:{" "}
-                          {formatKes(app.estimated_monthly_order_value)}
-                        </p>
-                      )}
-
-                      {app.message && (
-                        <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-[#66666b]">
-                          {app.message}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap gap-2.5">
-                      {app.status !== "approved" && (
-                        <button
-                          type="button"
-                          disabled={isPending}
-                          onClick={() =>
-                            handleWholesaleDecision(app.id, "approved")
-                          }
-                          className="btn-espresso"
-                        >
-                          <Check size={14} />
-                          Approve
-                        </button>
-                      )}
-                      {app.status !== "rejected" && (
-                        <button
-                          type="button"
-                          disabled={isPending}
-                          onClick={() =>
-                            handleWholesaleDecision(app.id, "rejected")
-                          }
-                          className="btn-secondary"
-                        >
-                          Reject
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              ))
-            ) : (
-              <div className="rounded-2xl border border-[#e8e5e0] bg-white p-10">
-                <p className="font-serif text-[24px] font-medium text-[#141414]">
-                  No wholesale applications yet.
-                </p>
-                <p className="mt-2 text-[14px] text-[#66666b]">
-                  Salon, MUA and reseller applications submitted at{" "}
-                  <Link href="/wholesale" className="underline">
-                    /wholesale
-                  </Link>{" "}
-                  will appear here for one-click approval.
-                </p>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* 3. CATALOGUE, PRICING, STOCK & PHOTO UPLOAD TAB */}
-        {activeTab === "catalogue" && (
-          <div className="mt-8">
-            <div className="relative max-w-sm">
-              <Search
-                size={16}
-                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#66666b]"
-              />
-              <input
-                type="search"
-                value={catalogueSearch}
-                onChange={(e) => setCatalogueSearch(e.target.value)}
-                placeholder="Search 42 products by name or brand..."
-                aria-label="Search admin catalogue"
-                className="field-bhf pl-10 pr-4"
-              />
+                    </article>
+                  );
+                })
+              )}
             </div>
+          )}
 
-            <div className="mt-6 space-y-4">
-              {filteredProducts.map((product) => {
-                const draft = getDraft(product);
-                const available =
-                  product.quantity_on_hand - product.quantity_reserved;
-                const isUploading = uploadingProductId === product.id;
+          {/* TAB 2: WHOLESALE APPLICATIONS */}
+          {activeTab === "wholesale" && staff.canReviewWholesale && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="font-serif text-[28px] font-medium text-[#382418]">
+                  Wholesale Applications
+                </h2>
+                <p className="text-[13px] text-[#6f584a]">
+                  Approve or reject salon, MUA, and reseller trade accounts.
+                </p>
+              </div>
 
-                return (
+              {wholesaleApplications.length === 0 ? (
+                <div className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-8 text-[14px] text-[#6f584a]">
+                  No wholesale applications submitted yet.
+                </div>
+              ) : (
+                wholesaleApplications.map((app) => (
                   <article
-                    key={product.id}
-                    className="rounded-2xl border border-[#e8e5e0] bg-white p-5 sm:p-6"
+                    key={app.id}
+                    className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-5 sm:p-6"
                   >
-                    <div className="grid gap-5 lg:grid-cols-12 lg:items-center">
-                      {/* Photo + Upload + Basic info */}
-                      <div className="flex gap-4 lg:col-span-4">
-                        <div className="relative h-24 w-20 shrink-0 overflow-hidden rounded-xl bg-[#faf8f5]">
-                          <Image
-                            src={product.primary_image_url}
-                            alt={product.name}
-                            fill
-                            sizes="80px"
-                            className="object-cover object-center"
-                          />
+                    <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <h3 className="font-serif text-[22px] font-medium text-[#382418]">
+                            {app.business_name}
+                          </h3>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-[0.08em] ${
+                              app.status === "approved"
+                                ? "bg-[#24563e]/12 text-[#24563e]"
+                                : app.status === "rejected"
+                                  ? "bg-[#8e2a2a]/12 text-[#8e2a2a]"
+                                  : "bg-[#e8dfcc] text-[#382418]"
+                            }`}
+                          >
+                            {app.status}
+                          </span>
                         </div>
 
-                        <div className="min-w-0 flex-1">
-                          {product.brand && (
-                            <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#8c857b]">
-                              {product.brand}
-                            </p>
+                        <p className="mt-1 text-[13px] text-[#6f584a]">
+                          {app.business_email} · {app.business_phone} ·{" "}
+                          {app.country_code}
+                        </p>
+
+                        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[#6f584a]">
+                          {app.estimated_monthly_order_value !== null && (
+                            <span className="tabular-nums">
+                              Est. monthly:{" "}
+                              {formatKes(app.estimated_monthly_order_value)}
+                            </span>
                           )}
-                          <Link
-                            href={`/shop/${encodeURIComponent(product.slug)}`}
-                            className="mt-0.5 block font-serif text-[20px] font-medium leading-snug text-[#382418] hover:text-[#382418]"
+                          {app.registration_number && (
+                            <span>Reg: {app.registration_number}</span>
+                          )}
+                          {app.business_website && (
+                            <span>Web/IG: {app.business_website}</span>
+                          )}
+                        </div>
+
+                        {app.message && (
+                          <p className="mt-3 max-w-2xl text-[13px] leading-relaxed text-[#382418]/85">
+                            {app.message}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 flex-wrap items-center gap-2">
+                        {app.status !== "approved" && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() =>
+                              handleWholesaleDecision(app.id, "approved")
+                            }
+                            className="btn-cta text-[13px] disabled:opacity-60"
                           >
-                            {product.name}
-                          </Link>
+                            <Check size={14} />
+                            Approve Partner
+                          </button>
+                        )}
+                        {app.status !== "rejected" && (
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() =>
+                              handleWholesaleDecision(app.id, "rejected")
+                            }
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[#8e2a2a]/35 px-4 py-2 text-[13px] font-medium text-[#8e2a2a] transition-colors hover:bg-[#8e2a2a] hover:text-white disabled:opacity-60"
+                          >
+                            <X size={14} />
+                            Reject
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                ))
+              )}
+            </div>
+          )}
 
-                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                            <label className="pressable inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#d9cfc1] bg-[#f2ebda] px-3 text-[11px] font-medium text-[#382418] transition-colors hover:border-[#382418]">
-                              <ImagePlus size={13} />
-                              {isUploading ? "Uploading..." : "Upload Photo"}
-                              <input
-                                type="file"
-                                accept="image/webp,image/jpeg,image/png"
-                                disabled={isUploading}
-                                onChange={(e) => {
-                                  const file = e.target.files?.[0];
-                                  void handlePhotoUpload(product, file);
-                                  e.target.value = "";
-                                }}
-                                className="sr-only"
-                              />
-                            </label>
+          {/* TAB 3: CATALOGUE, PRICING, STOCK & PHOTOS */}
+          {activeTab === "catalogue" && staff.canManageCatalogue && (
+            <div>
+              <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                <div className="relative w-full sm:max-w-md">
+                  <Search
+                    size={15}
+                    className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[#6f584a]"
+                  />
+                  <input
+                    type="search"
+                    value={catalogueSearch}
+                    onChange={(e) => setCatalogueSearch(e.target.value)}
+                    placeholder="Filter products by name, brand or slug..."
+                    className="field-bhf pl-10"
+                  />
+                </div>
 
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="tabular-nums text-[12px] text-[#6f584a]">
+                    Showing {filteredProducts.length} of {products.length}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setAddProductOpen(true)}
+                    className="btn-cta text-[13px]"
+                  >
+                    <Plus size={15} />
+                    Add Product
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {filteredProducts.map((product) => {
+                  const draft = getDraft(product);
+                  const available = Math.max(
+                    0,
+                    product.quantity_on_hand - product.quantity_reserved
+                  );
+                  const isUploading = uploadingProductId === product.id;
+
+                  return (
+                    <article
+                      key={product.id}
+                      className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-5"
+                    >
+                      <div className="grid gap-5 lg:grid-cols-12">
+                        {/* Photo + uploader */}
+                        <div className="flex gap-4 lg:col-span-4">
+                          <div className="relative h-24 w-20 shrink-0 overflow-hidden rounded-xl bg-[#f2ebda]">
+                            <Image
+                              src={product.primary_image_url}
+                              alt={product.name}
+                              fill
+                              sizes="80px"
+                              className="object-cover object-center"
+                            />
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#6f584a]">
+                              {product.brand || "BHF Collection"}
+                            </p>
+                            <h3 className="mt-0.5 font-serif text-[20px] leading-snug font-medium text-[#382418]">
+                              {product.name}
+                            </h3>
+
+                            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                              <label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#382418]/20 bg-[#f2ebda] px-3 py-1 text-[12px] font-medium text-[#382418] transition-colors hover:bg-[#e8dfcc]">
+                                <ImagePlus size={13} />
+                                {isUploading ? "Uploading..." : "Upload Photo"}
+                                <input
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp"
+                                  disabled={isUploading}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    void handlePhotoUpload(product, file);
+                                    e.target.value = "";
+                                  }}
+                                  className="sr-only"
+                                />
+                              </label>
+
+                              <button
+                                type="button"
+                                onClick={() => setAddVariantProduct(product)}
+                                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-[#382418]/20 bg-white px-3 py-1 text-[12px] font-medium text-[#382418] transition-colors hover:bg-[#e8dfcc]"
+                              >
+                                <Plus size={12} />
+                                Add Shade
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Status, Featured & KES Prices */}
+                        <div className="space-y-3 lg:col-span-5">
+                          <div className="flex flex-wrap items-center gap-2.5">
                             <select
                               aria-label={`Status for ${product.name}`}
                               value={product.status}
                               disabled={isPending}
                               onChange={(e) =>
-                                handleToggleProductStatus(
+                                handleProductStatus(
                                   product,
                                   e.target.value as
                                     | "draft"
@@ -842,352 +1077,453 @@ export default function AdminDashboardClient({
                                   product.is_featured
                                 )
                               }
-                              className="min-h-9 rounded-full border border-[#d4d0c8] bg-white px-3 text-[11px] font-medium text-[#141414]"
+                              className={`${compactInput} min-h-9 py-1.5 text-[12px] font-medium capitalize`}
                             >
-                              <option value="active">Active</option>
-                              <option value="draft">Draft</option>
-                              <option value="archived">Archived</option>
+                              <option value="active">active</option>
+                              <option value="draft">draft</option>
+                              <option value="archived">archived</option>
                             </select>
 
                             <button
                               type="button"
                               disabled={isPending}
                               onClick={() =>
-                                handleToggleProductStatus(
+                                handleProductStatus(
                                   product,
                                   product.status,
                                   !product.is_featured
                                 )
                               }
-                              className={`inline-flex min-h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-medium transition-colors ${
                                 product.is_featured
-                                  ? "border-[#382418] bg-[#382418]/10 text-[#382418]"
-                                  : "border-[#e8dfcc] bg-white text-[#6f584a]"
+                                  ? "border-[#382418] bg-[#382418] text-[#f2ebda]"
+                                  : "border-[#382418]/18 bg-[#f2ebda] text-[#6f584a] hover:text-[#382418]"
                               }`}
                             >
-                              <Sparkles size={11} />
-                              Featured
+                              <Sparkles size={12} />
+                              {product.is_featured ? "Featured" : "Feature"}
                             </button>
                           </div>
-                        </div>
-                      </div>
 
-                      {/* Retail & Wholesale KES Prices */}
-                      <div className="grid gap-3 sm:grid-cols-2 lg:col-span-5">
-                        <div className="rounded-xl bg-[#faf8f5] p-3">
-                          <p className="text-[11px] font-semibold uppercase tracking-widest text-[#66666b]">
-                            Retail (KES)
-                          </p>
-                          <div className="mt-2 flex items-center gap-2">
-                            <input
-                              type="number"
-                              min={0}
-                              step="50"
-                              aria-label={`Retail KES price for ${product.name}`}
-                              value={draft.retail}
-                              onChange={(e) =>
-                                setDraftField(product, "retail", e.target.value)
-                              }
-                              className={`${compactInput} w-full`}
-                            />
-                            <button
-                              type="button"
-                              disabled={isPending}
-                              onClick={() => handleSavePrice(product, "retail")}
-                              className="pressable min-h-10 shrink-0 rounded-full bg-[#382418] px-4 text-[12px] font-medium text-[#f2ebda] transition-colors hover:bg-[#382418]"
-                            >
-                              Save
-                            </button>
+                          <div className="grid grid-cols-3 gap-2">
+                            <div>
+                              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.12em] text-[#6f584a]">
+                                Retail (KES)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="1"
+                                value={draft.retail}
+                                onChange={(e) =>
+                                  setDraftField(
+                                    product,
+                                    "retail",
+                                    e.target.value
+                                  )
+                                }
+                                placeholder="e.g. 1800"
+                                className={`${compactInput} tabular-nums w-full`}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.12em] text-[#6f584a]">
+                                Whls (KES)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                step="1"
+                                value={draft.wholesale}
+                                onChange={(e) =>
+                                  setDraftField(
+                                    product,
+                                    "wholesale",
+                                    e.target.value
+                                  )
+                                }
+                                placeholder="e.g. 1350"
+                                className={`${compactInput} tabular-nums w-full`}
+                              />
+                            </div>
+
+                            <div>
+                              <label className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.12em] text-[#6f584a]">
+                                Min Qty
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                value={draft.minQty}
+                                onChange={(e) =>
+                                  setDraftField(
+                                    product,
+                                    "minQty",
+                                    e.target.value
+                                  )
+                                }
+                                className={`${compactInput} tabular-nums w-full`}
+                              />
+                            </div>
                           </div>
+
+                          <button
+                            type="button"
+                            disabled={isPending}
+                            onClick={() => handleSavePrices(product)}
+                            className="inline-flex min-h-9 items-center rounded-full bg-[#382418] px-4 py-1.5 text-[12px] font-medium text-[#f2ebda] transition-opacity hover:opacity-90 disabled:opacity-60"
+                          >
+                            Save KES Prices
+                          </button>
                         </div>
 
-                        <div className="rounded-xl bg-[#faf8f5] p-3">
-                          <p className="text-[11px] font-semibold uppercase tracking-widest text-[#66666b]">
-                            Wholesale (KES / Min Qty)
+                        {/* Inventory controls */}
+                        <div className="border-t border-[#382418]/12 pt-4 lg:col-span-3 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-5">
+                          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#6f584a]">
+                            Base Stock
                           </p>
-                          <div className="mt-2 flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              min={0}
-                              step="50"
-                              placeholder="KES"
-                              aria-label={`Wholesale KES price for ${product.name}`}
-                              value={draft.wholesale}
-                              onChange={(e) =>
-                                setDraftField(
-                                  product,
-                                  "wholesale",
-                                  e.target.value
-                                )
-                              }
-                              className={`${compactInput} w-full min-w-20`}
-                            />
+                          <p className="tabular-nums mt-1 text-[15px] font-semibold text-[#382418]">
+                            {available} available
+                          </p>
+                          <p className="tabular-nums text-[12px] text-[#6f584a]">
+                            {product.quantity_on_hand} on hand ·{" "}
+                            {product.quantity_reserved} reserved
+                          </p>
+
+                          <div className="mt-3 flex items-center gap-2">
                             <input
                               type="number"
                               min={1}
-                              step="1"
-                              placeholder="Min"
-                              aria-label={`Wholesale min qty for ${product.name}`}
-                              value={draft.minQty}
+                              value={draft.stockDelta}
                               onChange={(e) =>
-                                setDraftField(product, "minQty", e.target.value)
+                                setDraftField(
+                                  product,
+                                  "stockDelta",
+                                  e.target.value
+                                )
                               }
-                              className={`${compactInput} w-16`}
+                              aria-label={`Stock delta for ${product.name}`}
+                              className={`${compactInput} tabular-nums w-16`}
                             />
                             <button
                               type="button"
                               disabled={isPending}
-                              onClick={() =>
-                                handleSavePrice(product, "wholesale")
-                              }
-                              className="pressable min-h-10 shrink-0 rounded-full bg-[#382418] px-3.5 text-[12px] font-medium text-[#f2ebda] transition-colors hover:bg-[#382418]"
+                              onClick={() => handleStockAdjust(product, 1)}
+                              className="inline-flex min-h-10 items-center rounded-full bg-[#24563e] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-60"
                             >
-                              Save
+                              + Add
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isPending}
+                              onClick={() => handleStockAdjust(product, -1)}
+                              className="inline-flex min-h-10 items-center rounded-full border border-[#382418]/20 px-3 py-1.5 text-[12px] font-medium text-[#382418] hover:bg-[#e8dfcc] disabled:opacity-60"
+                            >
+                              − Deduct
                             </button>
                           </div>
                         </div>
                       </div>
 
-                      {/* Stock Control */}
-                      <div className="rounded-xl bg-[#faf8f5] p-3 lg:col-span-3">
-                        <div className="flex items-baseline justify-between text-[11px]">
-                          <span className="font-semibold uppercase tracking-widest text-[#66666b]">
-                            Stock
-                          </span>
-                          <span className="font-medium text-[#141414]">
-                            {available} avail ({product.quantity_reserved} res)
-                          </span>
-                        </div>
-                        <div className="mt-2 flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min={1}
-                            max={10000}
-                            aria-label={`Stock delta for ${product.name}`}
-                            value={draft.stockDelta}
-                            onChange={(e) =>
-                              setDraftField(
-                                product,
-                                "stockDelta",
-                                e.target.value
-                              )
+                      {/* Per-Variant / Shade Pricing & Stock */}
+                      {product.variants.length > 0 && (
+                        <div className="mt-4 border-t border-[#382418]/12 pt-3">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedVariantProducts((prev) => ({
+                                ...prev,
+                                [product.id]: !prev[product.id],
+                              }))
                             }
-                            className={`${compactInput} w-full`}
-                          />
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => handleAdjustStock(product, 1)}
-                            className="min-h-10 shrink-0 rounded-xl bg-emerald-700 px-3 text-[12px] font-medium text-white hover:bg-emerald-800"
-                          >
-                            +Add
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isPending}
-                            onClick={() => handleAdjustStock(product, -1)}
-                            className="min-h-10 shrink-0 rounded-xl border border-[#d4d0c8] bg-white px-2.5 text-[12px] font-medium text-[#141414] hover:border-red-400 hover:text-red-700"
-                          >
-                            -Sub
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Per-Variant Retail & Wholesale KES Overrides */}
-                    {product.variants.length > 0 && (
-                      <div className="mt-4 border-t border-[#e8dfcc] pt-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setExpandedVariantProducts((prev) => ({
-                              ...prev,
-                              [product.id]: !prev[product.id],
-                            }))
-                          }
-                          aria-expanded={Boolean(
-                            expandedVariantProducts[product.id]
-                          )}
-                          className="inline-flex min-h-9 items-center gap-1.5 text-[12px] font-medium text-[#382418] hover:opacity-75"
-                        >
-                          <ChevronDown
-                            size={14}
-                            className={`transition-transform duration-150 ${
+                            aria-expanded={Boolean(
                               expandedVariantProducts[product.id]
-                                ? "rotate-180"
-                                : ""
-                            }`}
-                          />
-                          <span>
-                            Shade / Variant KES Prices ({product.variants.length}
-                            )
-                          </span>
-                        </button>
+                            )}
+                            className="inline-flex min-h-9 items-center gap-1.5 text-[12px] font-medium text-[#382418] hover:opacity-75"
+                          >
+                            <ChevronDown
+                              size={14}
+                              className={`transition-transform duration-200 ${
+                                expandedVariantProducts[product.id]
+                                  ? "rotate-180"
+                                  : ""
+                              }`}
+                            />
+                            <span>
+                              Shades / Variants ({product.variants.length})
+                            </span>
+                          </button>
 
-                        {expandedVariantProducts[product.id] && (
-                          <div className="mt-3 space-y-2.5">
-                            {product.variants.map((variant) => {
-                              const vDraft = getVariantDraft(product, variant);
-                              return (
-                                <div
-                                  key={variant.id}
-                                  className="grid gap-3 rounded-xl bg-[#f2ebda]/60 p-3 sm:grid-cols-12 sm:items-center"
-                                >
-                                  <div className="min-w-0 sm:col-span-3">
-                                    <p className="truncate text-[13px] font-semibold text-[#382418]">
-                                      {variant.name}
-                                    </p>
-                                    {variant.sku && (
-                                      <p className="truncate text-[11px] text-[#6f584a]">
-                                        {variant.sku}
+                          {expandedVariantProducts[product.id] && (
+                            <div className="mt-3 space-y-2.5">
+                              {product.variants.map((variant) => {
+                                const vDraft = getVariantDraft(
+                                  product,
+                                  variant
+                                );
+                                const vAvail = Math.max(
+                                  0,
+                                  variant.quantity_on_hand -
+                                    variant.quantity_reserved
+                                );
+                                return (
+                                  <div
+                                    key={variant.id}
+                                    className="grid items-end gap-2.5 rounded-xl bg-[#f2ebda]/70 p-3 sm:grid-cols-12"
+                                  >
+                                    <div className="sm:col-span-4">
+                                      <p className="text-[13px] font-medium text-[#382418]">
+                                        {variant.name}
                                       </p>
-                                    )}
-                                  </div>
+                                      <p className="tabular-nums text-[11px] text-[#6f584a]">
+                                        {variant.sku ? `${variant.sku} · ` : ""}
+                                        {vAvail} avail
+                                      </p>
+                                    </div>
 
-                                  <div className="flex items-center gap-1.5 sm:col-span-4">
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      step="50"
-                                      placeholder="Retail KES"
-                                      aria-label={`Retail KES price for ${product.name} ${variant.name}`}
-                                      value={vDraft.retail}
-                                      onChange={(e) =>
-                                        setVariantDraftField(
-                                          product,
-                                          variant,
-                                          "retail",
-                                          e.target.value
-                                        )
-                                      }
-                                      className={`${compactInput} w-full`}
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={isPending}
-                                      onClick={() =>
-                                        handleSavePrice(
-                                          product,
-                                          "retail",
-                                          variant
-                                        )
-                                      }
-                                      className="pressable min-h-10 shrink-0 rounded-full bg-[#382418] px-3 text-[11px] font-medium text-[#f2ebda]"
-                                    >
-                                      Save
-                                    </button>
-                                  </div>
+                                    <div className="sm:col-span-2">
+                                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6f584a]">
+                                        Retail
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        step="1"
+                                        value={vDraft.retail}
+                                        onChange={(e) =>
+                                          setVariantDraftField(
+                                            product,
+                                            variant,
+                                            "retail",
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder={
+                                          product.retail_kes !== null
+                                            ? String(product.retail_kes)
+                                            : "KES"
+                                        }
+                                        className={`${compactInput} tabular-nums w-full`}
+                                      />
+                                    </div>
 
-                                  <div className="flex items-center gap-1.5 sm:col-span-5">
-                                    <input
-                                      type="number"
-                                      min={0}
-                                      step="50"
-                                      placeholder="3+ Wholesale KES"
-                                      aria-label={`Wholesale KES price for ${product.name} ${variant.name}`}
-                                      value={vDraft.wholesale}
-                                      onChange={(e) =>
-                                        setVariantDraftField(
-                                          product,
-                                          variant,
-                                          "wholesale",
-                                          e.target.value
-                                        )
-                                      }
-                                      className={`${compactInput} w-full min-w-20`}
-                                    />
-                                    <input
-                                      type="number"
-                                      min={1}
-                                      step="1"
-                                      placeholder="Min"
-                                      aria-label={`Wholesale min qty for ${product.name} ${variant.name}`}
-                                      value={vDraft.minQty}
-                                      onChange={(e) =>
-                                        setVariantDraftField(
-                                          product,
-                                          variant,
-                                          "minQty",
-                                          e.target.value
-                                        )
-                                      }
-                                      className={`${compactInput} w-14`}
-                                    />
-                                    <button
-                                      type="button"
-                                      disabled={isPending}
-                                      onClick={() =>
-                                        handleSavePrice(
-                                          product,
-                                          "wholesale",
-                                          variant
-                                        )
-                                      }
-                                      className="pressable min-h-10 shrink-0 rounded-full bg-[#382418] px-3 text-[11px] font-medium text-[#f2ebda]"
-                                    >
-                                      Save
-                                    </button>
+                                    <div className="sm:col-span-2">
+                                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6f584a]">
+                                        3+ Whls
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={0}
+                                        step="1"
+                                        value={vDraft.wholesale}
+                                        onChange={(e) =>
+                                          setVariantDraftField(
+                                            product,
+                                            variant,
+                                            "wholesale",
+                                            e.target.value
+                                          )
+                                        }
+                                        placeholder={
+                                          product.wholesale_kes !== null
+                                            ? String(product.wholesale_kes)
+                                            : "KES"
+                                        }
+                                        className={`${compactInput} tabular-nums w-full`}
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-2">
+                                      <label className="mb-1 block text-[10px] font-semibold uppercase tracking-[0.1em] text-[#6f584a]">
+                                        Min Qty
+                                      </label>
+                                      <input
+                                        type="number"
+                                        min={1}
+                                        value={vDraft.minQty}
+                                        onChange={(e) =>
+                                          setVariantDraftField(
+                                            product,
+                                            variant,
+                                            "minQty",
+                                            e.target.value
+                                          )
+                                        }
+                                        className={`${compactInput} tabular-nums w-full`}
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-2">
+                                      <button
+                                        type="button"
+                                        disabled={isPending}
+                                        onClick={() =>
+                                          handleSaveVariantPrices(
+                                            product,
+                                            variant
+                                          )
+                                        }
+                                        className="inline-flex min-h-10 w-full items-center justify-center rounded-full bg-[#382418] px-3 py-1.5 text-[11px] font-medium text-[#f2ebda] transition-opacity hover:opacity-90 disabled:opacity-60"
+                                      >
+                                        Save
+                                      </button>
+                                    </div>
                                   </div>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* 4. CUSTOMER ENQUIRIES TAB */}
-        {activeTab === "enquiries" && (
-          <div className="mt-8 space-y-4">
-            {enquiries.length > 0 ? (
-              enquiries.map((enquiry) => (
-                <article
-                  key={enquiry.id}
-                  className="rounded-2xl border border-[#e8e5e0] bg-white p-6"
-                >
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <h3 className="font-serif text-[22px] font-medium text-[#141414]">
-                      {enquiry.name}
-                    </h3>
-                    <span className="text-[12px] text-[#66666b]">
-                      {new Date(enquiry.created_at).toLocaleDateString("en-KE", {
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric",
-                      })}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[13px] text-[#66666b]">
-                    {enquiry.email}
-                    {enquiry.subject ? ` · ${enquiry.subject}` : ""}
-                    {enquiry.order_reference
-                      ? ` · Ref: ${enquiry.order_reference}`
-                      : ""}
-                  </p>
-                  <p className="mt-3 text-[14px] leading-relaxed text-[#141414]">
-                    {enquiry.message}
-                  </p>
-                </article>
-              ))
-            ) : (
-              <div className="rounded-2xl border border-[#e8e5e0] bg-white p-10">
-                <p className="font-serif text-[24px] font-medium text-[#141414]">
-                  No enquiries yet.
-                </p>
-                <p className="mt-2 text-[14px] text-[#66666b]">
-                  Messages submitted through `/contact` will appear here.
+          {/* TAB 4: CONTACT ENQUIRIES */}
+          {activeTab === "enquiries" && staff.canManageOrders && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="font-serif text-[28px] font-medium text-[#382418]">
+                  Contact Enquiries
+                </h2>
+                <p className="text-[13px] text-[#6f584a]">
+                  Messages submitted via the storefront Contact page.
                 </p>
               </div>
-            )}
-          </div>
-        )}
+
+              {enquiries.length === 0 ? (
+                <div className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-8 text-[14px] text-[#6f584a]">
+                  No customer enquiries yet.
+                </div>
+              ) : (
+                enquiries.map((item) => (
+                  <article
+                    key={item.id}
+                    className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-5 sm:p-6"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#382418]/10 pb-3">
+                      <div>
+                        <p className="font-serif text-[20px] font-medium text-[#382418]">
+                          {item.subject || "Customer Enquiry"}
+                        </p>
+                        <p className="text-[12px] text-[#6f584a]">
+                          {item.name} · {item.email}
+                          {item.order_reference
+                            ? ` · Order ${item.order_reference}`
+                            : ""}
+                        </p>
+                      </div>
+                      <span className="text-[12px] text-[#6f584a]">
+                        {new Date(item.created_at).toLocaleDateString("en-KE", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-[14px] leading-relaxed text-[#382418]/85">
+                      {item.message}
+                    </p>
+                  </article>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* TAB 5: STAFF */}
+          {activeTab === "staff" && canViewStaff && (
+            <div className="space-y-4">
+              <div>
+                <h2 className="font-serif text-[28px] font-medium text-[#382418]">
+                  Staff &amp; Permissions
+                </h2>
+                <p className="text-[13px] text-[#6f584a]">
+                  Active staff roles authorized to access BHF Store Admin.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-[#382418]/14 bg-[#faf6ee] p-5 sm:p-6">
+                {staffMembers.length === 0 ? (
+                  <p className="text-[14px] text-[#6f584a]">
+                    No staff records visible.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-[#382418]/10">
+                    {staffMembers.map((member) => (
+                      <li
+                        key={member.user_id}
+                        className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-mono text-[12px] text-[#382418]">
+                            {member.user_id}
+                            {member.user_id === staff.userId && (
+                              <span className="ml-2 font-sans text-[11px] font-semibold text-[#6f584a]">
+                                (You · {staff.email})
+                              </span>
+                            )}
+                          </p>
+                          <p className="mt-0.5 text-[12px] text-[#6f584a]">
+                            Added{" "}
+                            {new Date(member.created_at).toLocaleDateString(
+                              "en-KE",
+                              { day: "numeric", month: "short", year: "numeric" }
+                            )}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-full bg-[#e8dfcc] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] text-[#382418]">
+                            {member.role.replace("_", " ")}
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                              member.is_active
+                                ? "bg-[#24563e]/12 text-[#24563e]"
+                                : "bg-[#8e2a2a]/12 text-[#8e2a2a]"
+                            }`}
+                          >
+                            {member.is_active ? "Active" : "Inactive"}
+                          </span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Add Product Modal */}
+      <AddProductModal
+        open={addProductOpen}
+        categories={categories}
+        onClose={() => setAddProductOpen(false)}
+        onSuccess={(message) => {
+          setAddProductOpen(false);
+          setActiveTab("catalogue");
+          showNotice(true, message);
+          router.refresh();
+        }}
+      />
+
+      {/* Add Variant / Shade Modal */}
+      <AddVariantModal
+        key={addVariantProduct?.id ?? "closed"}
+        product={addVariantProduct}
+        onClose={() => setAddVariantProduct(null)}
+        onSuccess={(message) => {
+          setAddVariantProduct(null);
+          showNotice(true, message);
+          router.refresh();
+        }}
+      />
     </section>
   );
 }
