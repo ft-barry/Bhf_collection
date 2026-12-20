@@ -9,48 +9,11 @@ import {
   getRequestClientIp,
 } from "@/lib/security/rate-limit";
 import { sanitizeInternalRedirect } from "@/lib/security/validation";
+import { resolveOriginFromHeaders } from "@/lib/security/app-url";
 
 async function resolveAppUrl(): Promise<string> {
-  const configured =
-    process.env.NEXT_PUBLIC_SITE_URL ?? process.env.NEXT_PUBLIC_APP_URL;
-
-  if (configured) {
-    try {
-      return new URL(configured).origin;
-    } catch {
-      // Fall back to request headers below
-    }
-  }
-
   const headerStore = await headers();
-  const host = (
-    headerStore.get("x-forwarded-host") ??
-    headerStore.get("host") ??
-    ""
-  )
-    .split(",")[0]
-    ?.trim();
-
-  if (host) {
-    const protoHeader = headerStore
-      .get("x-forwarded-proto")
-      ?.split(",")[0]
-      ?.trim();
-    const isLocal =
-      host.startsWith("localhost") ||
-      host.startsWith("127.0.0.1") ||
-      host.startsWith("192.168.") ||
-      host.startsWith("10.");
-    const proto =
-      protoHeader === "https" || protoHeader === "http"
-        ? protoHeader
-        : isLocal
-          ? "http"
-          : "https";
-    return `${proto}://${host}`;
-  }
-
-  return "http://localhost:3000";
+  return resolveOriginFromHeaders(headerStore);
 }
 
 export type AuthActionState = {
