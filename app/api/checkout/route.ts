@@ -6,6 +6,7 @@ import {
   sanitizeCheckoutAddress,
   type SanitizedShippingAddress,
 } from "@/lib/security/validation";
+import { sendOrderConfirmationEmails } from "@/lib/email/resend";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -306,6 +307,35 @@ export async function POST(request: NextRequest) {
         { error: "We couldn't confirm your order." },
         { status: 500 }
       );
+    }
+
+    if (
+      data.duplicate !== true &&
+      typeof data.order_id === "string" &&
+      typeof data.order_number === "string"
+    ) {
+      const totalItemCount = body.items.reduce(
+        (sum, item) => sum + item.quantity,
+        0
+      );
+      await sendOrderConfirmationEmails({
+        orderId: data.order_id,
+        orderNumber: data.order_number,
+        customerEmail: user.email ?? null,
+        recipientName: body.shipping_address.recipient_name,
+        phone: body.customer_phone ?? body.shipping_address.phone,
+        addressLine1: body.shipping_address.address_line_1,
+        addressLine2: body.shipping_address.address_line_2,
+        city: body.shipping_address.city,
+        region: body.shipping_address.region,
+        notes: body.customer_notes,
+        totalAmount: Number(data.total_amount ?? data.subtotal ?? 0),
+        currencyCode:
+          typeof data.currency_code === "string"
+            ? data.currency_code
+            : body.currency_code,
+        itemCount: totalItemCount,
+      });
     }
 
     return NextResponse.json(

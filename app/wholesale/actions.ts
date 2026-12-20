@@ -7,6 +7,7 @@ import {
   enforceRateLimit,
   getRequestClientIp,
 } from "@/lib/security/rate-limit";
+import { sendWholesaleApplicationNotification } from "@/lib/email/resend";
 
 export type WholesaleFormValues = {
   business_name: string;
@@ -181,6 +182,15 @@ export async function submitWholesaleApplicationAction(
       values,
     };
   }
+
+  await sendWholesaleApplicationNotification({
+    businessName: values.business_name,
+    businessEmail: values.business_email,
+    businessPhone: values.business_phone,
+    countryCode: values.country_code,
+    estimatedMonthlyKes: parsedMonthlyValue,
+    message: values.message || null,
+  });
 
   revalidatePath("/wholesale");
   revalidatePath("/account");

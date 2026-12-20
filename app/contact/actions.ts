@@ -5,6 +5,7 @@ import {
   enforceRateLimit,
   getRequestClientIp,
 } from "@/lib/security/rate-limit";
+import { sendContactEnquiryNotification } from "@/lib/email/resend";
 
 export type ContactFormValues = {
   name: string;
@@ -119,6 +120,14 @@ export async function submitContact(
         values,
       };
     }
+
+    await sendContactEnquiryNotification({
+      name: values.name,
+      email: values.email,
+      subject: values.subject || null,
+      orderReference: values.order_reference || null,
+      message: values.message,
+    });
 
     return {
       status: "success",
