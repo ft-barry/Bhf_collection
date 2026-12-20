@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
+import CustomerSupportPortal from "@/components/helpdesk/CustomerSupportPortal";
 import ContactForm from "./ContactForm";
 
 export default function ContactPage() {
@@ -73,6 +74,28 @@ export default function ContactPage() {
                 </a>
               </div>
             </aside>
+          </div>
+
+          {/* Customer Support Ticket Portal */}
+          <div
+            id="support-tickets"
+            className="mt-12 border-t border-[#382418]/14 pt-10"
+          >
+            <div className="mb-5">
+              <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-[#6f584a]">
+                Tracked Support Tickets
+              </p>
+              <h2 className="mt-2 font-serif text-3xl leading-tight font-medium text-[#382418]">
+                Submit a <span className="italic">Support Ticket.</span>
+              </h2>
+              <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-[#6f584a]">
+                Open a tracked <strong className="text-[#382418]">BHF</strong>{" "}
+                support ticket for order tracking, shade exchanges, or delivery
+                assistance and view replies directly in your thread.
+              </p>
+            </div>
+
+            <CustomerSupportPortal />
           </div>
         </section>
       </main>

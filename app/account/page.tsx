@@ -5,6 +5,7 @@ import {
   ArrowRight,
   CheckCircle2,
   KeyRound,
+  LifeBuoy,
   LogOut,
   Package,
   ShieldCheck,
@@ -336,17 +337,26 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
                 initialPhone={profile?.phone ?? ""}
               />
 
-              <div className="mt-6 border-t border-[#382418]/12 pt-5">
+              <div className="mt-6 space-y-3 border-t border-[#382418]/12 pt-5">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#6f584a]">
-                  Security
+                  Support &amp; Security
                 </p>
-                <Link
-                  href="/update-password"
-                  className="mt-2.5 inline-flex items-center gap-2 text-[13px] font-medium text-[#382418] underline underline-offset-4 hover:opacity-75"
-                >
-                  <KeyRound size={14} />
-                  Change password
-                </Link>
+                <div className="flex flex-col gap-2.5">
+                  <Link
+                    href="/contact#support-tickets"
+                    className="inline-flex items-center gap-2 text-[13px] font-medium text-[#382418] underline underline-offset-4 hover:opacity-75"
+                  >
+                    <LifeBuoy size={14} />
+                    Submit or view support tickets
+                  </Link>
+                  <Link
+                    href="/update-password"
+                    className="inline-flex items-center gap-2 text-[13px] font-medium text-[#382418] underline underline-offset-4 hover:opacity-75"
+                  >
+                    <KeyRound size={14} />
+                    Change password
+                  </Link>
+                </div>
               </div>
             </aside>
             </div>

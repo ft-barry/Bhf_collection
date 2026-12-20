@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ImagePlus,
   LayoutDashboard,
+  LifeBuoy,
   Mail,
   Package,
   Plus,
@@ -615,6 +616,14 @@ export default function AdminDashboardClient({
           })}
 
           <Link
+            href="/helpdesk"
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-[#382418]/16 bg-[#faf6ee] px-4 py-2 text-[13px] font-medium text-[#382418] hover:bg-[#e8dfcc]"
+          >
+            <LifeBuoy size={14} />
+            <span>Support Inbox</span>
+          </Link>
+
+          <Link
             href="/shop"
             target="_blank"
             rel="noopener noreferrer"
@@ -678,7 +687,18 @@ export default function AdminDashboardClient({
             </nav>
           </div>
 
-          <div className="mt-8 border-t border-[#f2ebda]/12 pt-4">
+          <div className="mt-8 space-y-1 border-t border-[#f2ebda]/12 pt-4">
+            <Link
+              href="/helpdesk"
+              className="flex min-h-11 items-center justify-between rounded-xl px-3 py-2 text-[13px] font-medium text-[#f2ebda]/90 transition-colors hover:bg-[#f2ebda]/10 hover:text-[#f2ebda]"
+            >
+              <span className="inline-flex items-center gap-2.5">
+                <LifeBuoy size={15} className="text-[#8cc9ff]" />
+                <span>Support Inbox</span>
+              </span>
+              <ArrowUpRight size={14} />
+            </Link>
+
             <Link
               href="/shop"
               target="_blank"
